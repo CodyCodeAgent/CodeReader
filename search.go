@@ -24,11 +24,11 @@ type results struct {
 	Limited bool
 }
 type search struct {
-	Mode, Q, Path           string
-	Current                 repo
-	Repos                   []repo
-	Line, Col               int
-	Generated, Regex, Exact bool
+	Mode, Q, Path                      string
+	Current                            repo
+	Repos                              []repo
+	Line, Col                          int
+	Generated, Regex, Exact, SkipTests bool
 }
 
 const maxResults = 150
@@ -71,7 +71,7 @@ func (a *app) find(ctx context.Context, s search) (results, error) {
 	if s.Q == "" || len(s.Q) > 256 || strings.ContainsAny(s.Q, "\r\n\x00") {
 		return res, errors.New("请输入 1 至 256 字节的单行搜索词")
 	}
-	symbols := s.Mode == "symbol" || s.Mode == "definition"
+	symbols := s.Mode == "symbol" || s.Mode == "definition" || s.Mode == "calls"
 	var target hint
 	var packageDir string
 	if s.Mode == "definition" {
@@ -106,10 +106,13 @@ func (a *app) find(ctx context.Context, s search) (results, error) {
 	if !s.Generated {
 		args = append(args, "-g", "!**/kitex_gen/**", "-g", "!**/*.pb.go", "-g", "!**/*_gen.go")
 	}
+	if s.Mode == "calls" && s.SkipTests {
+		args = append(args, "-g", "!*_test.go")
+	}
 	switch s.Mode {
 	case "file":
 		args = append(args, "--files", "-0")
-	case "symbol", "definition":
+	case "symbol", "definition", "calls":
 		args = append(args, "--files-with-matches", "-0")
 	case "text", "ref":
 		args = append(args, "--json")
@@ -120,7 +123,7 @@ func (a *app) find(ctx context.Context, s search) (results, error) {
 		if !s.Regex || s.Mode != "text" {
 			args = append(args, "-F")
 		}
-		if s.Mode == "ref" {
+		if s.Mode == "ref" || s.Mode == "calls" {
 			args = append(args, "-w")
 		}
 		if s.Mode == "symbol" || (s.Mode == "text" && !s.Exact) {
@@ -211,7 +214,7 @@ func (a *app) find(ctx context.Context, s search) (results, error) {
 				h.rank += 4
 			}
 			res.Items = append(res.Items, h)
-		case "definition", "symbol":
+		case "definition", "symbol", "calls":
 			if count >= 300 {
 				res.Limited = true
 				break
@@ -220,6 +223,10 @@ func (a *app) find(ctx context.Context, s search) (results, error) {
 			src, err := r.read(path)
 			if err != nil {
 				continue
+			}
+			if s.Mode == "calls" {
+				res.Items = append(res.Items, callSites(src, s.Q, h, maxResults+1-len(res.Items))...)
+				break
 			}
 			for _, sym := range a.outline(path, src) {
 				if s.Mode == "definition" && sym.Name != s.Q || !strings.Contains(strings.ToLower(sym.Name), sub) {

@@ -2,6 +2,8 @@ import { gotoLine, openSearchPanel } from '@codemirror/search'
 import {
   createElement,
   Layers,
+  Workflow,
+  History,
   ChevronDown,
   ChevronsUpDown,
   Search,
@@ -35,11 +37,14 @@ import {
 } from 'lucide'
 import { newWorkspace } from './workspaces'
 import { drawChanges, type Review } from './changes'
+import { sourceLine, workingLine } from './patch'
 import { Reader } from './editor'
 import './style.css'
 
 const icons = {
   layers: Layers,
+  recent: History,
+  calls: Workflow,
   down: ChevronDown,
   swap: ChevronsUpDown,
   search: Search,
@@ -158,6 +163,7 @@ const reader = new Reader(
   $('#editor'),
   (line, col) => {
     current.line = line
+    scheduleSave()
     status.textContent = `行 ${line}，列 ${col}`
     const index = outline.findLastIndex((s) => s.Line <= line)
     const active = $('#symbols').children[index]
@@ -186,16 +192,90 @@ async function api<T>(route: string, data: Params = {}, signal?: AbortSignal): P
   if (!r.ok) throw new Error((await r.text()).trim())
   return r.json()
 }
-function url(p: Page) {
+function url(p: Page, context = contextParams()) {
   const u = new URL(location.href)
   u.search = new URLSearchParams({
-    ...contextParams(),
+    ...context,
     repo: p.repo,
     path: p.path,
     line: String(p.line),
     ...(p.base !== undefined ? { diff: 'branch', base: p.base } : p.diff ? { diff: '1' } : {}),
   }).toString()
   return u.href
+}
+// Store a reading position only after the document actually loaded.
+// Keep this opt-in on the landing page so stale paths never auto-open.
+const recentKey = 'code-reader.recent.v1'
+interface Recent extends Page {
+  ws: string
+  worktree: string
+}
+let loaded: Page | undefined,
+  saveTimer = 0
+function recents(): Recent[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(recentKey) || '[]')
+    return Array.isArray(list)
+      ? list.filter(
+          (r) =>
+            r &&
+            typeof r.ws === 'string' &&
+            typeof r.path === 'string' &&
+            typeof r.repo === 'string' &&
+            Number.isInteger(r.line),
+        )
+      : []
+  } catch {
+    return []
+  }
+}
+function saveReading() {
+  clearTimeout(saveTimer)
+  if (!loaded || loaded !== current || !current.path) return
+  const entry = { ...current, ws, worktree, line: reader.readingLine(current.line) }
+  const keep = recents().filter((r) => r.ws !== ws || r.worktree !== worktree || !same(entry, r))
+  try {
+    localStorage.setItem(recentKey, JSON.stringify([entry, ...keep.slice(0, 19)]))
+  } catch {}
+}
+function scheduleSave() {
+  clearTimeout(saveTimer)
+  saveTimer = window.setTimeout(saveReading, 300)
+}
+reader.view.scrollDOM.addEventListener('scroll', scheduleSave, { passive: true })
+window.addEventListener('pagehide', saveReading)
+function showRecent(spaces: Workspace[]) {
+  const host = $('#resume')
+  host.hidden = true
+  host.replaceChildren()
+  const last = recents().find((r) => spaces.some((s) => s.Name === r.ws))
+  if (!last || !picking() || input.value.trim()) return
+  const title = short(last.path) + (last.diff ? ' · Diff' : '')
+  const desc = [last.ws, last.worktree, last.repo].filter(Boolean).join(' / ')
+  const link = action(
+    'continue',
+    last.path,
+    () => location.assign(url(last, { ws: last.ws, worktree: last.worktree })),
+    icon('recent'),
+    el('span', 'label', title),
+    el('small', '', 'L' + last.line),
+  )
+  link.append(el('span', 'label', desc))
+  const clear = action(
+    'forget',
+    '清除本机阅读记录',
+    () => {
+      try {
+        localStorage.removeItem(recentKey)
+      } catch {}
+      host.hidden = true
+    },
+    '清除记录',
+  )
+  const caption = el('div', 'resume-title', '继续阅读')
+  caption.append(clear)
+  host.append(caption, link)
+  host.hidden = false
 }
 function controls() {
   button('#back').disabled = !history.state?.n
@@ -425,6 +505,8 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
   stopReveal()
   if (modal.open) modal.close()
   if (matchMedia('(max-width:760px)').matches) document.body.classList.remove('narrow')
+  saveReading()
+  loaded = undefined
   const id = ++sequence
   const initial = repos.length === 0
   if (op === 'push') remember()
@@ -462,6 +544,7 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
     tabs = []
     renderTabs()
     $('#tree').replaceChildren(note('没有可用仓库'))
+    button('#source').hidden = button('#calls').hidden = true
     $('#repo span').textContent = '暂无仓库'
     for (const selector of ['#branch', '#origin', '#crumb', '#language']) $(selector).replaceChildren()
     document.title = ws + ' · Code Reader'
@@ -531,6 +614,11 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
   document.title = (path ? short(path) + ' · ' : '') + repo.Name + ' · ' + (worktree || ws) + ' · Code Reader'
   const ext = diff ? 'diff' : suffix(path)
   $('#language').textContent = ext === 'go' ? 'Go' : ext.toUpperCase()
+  button('#calls').hidden = ext !== 'go'
+  button('#definition').hidden = diff
+  button('#refs').hidden = diff
+  button('#source').hidden = !diff
+  button('#source').disabled = true
   button('#definition').disabled = ext !== 'go'
   button('#refs').disabled = diff || !path
   if (!path) {
@@ -559,12 +647,18 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
       : doc.Outline
     drawOutline()
     reader.show(doc.Source, ext, line)
+    loaded = current
+    saveReading()
+    if (diff)
+      button('#source').disabled =
+        !outline.length || /^(\+\+\+ \/dev\/null|deleted file mode )/m.test(doc.Source)
   } catch (e) {
     if (id === sequence) showError(String(e))
   }
 }
 
-type Mode = 'space' | 'worktree' | 'repo' | 'file' | 'text' | 'symbol' | 'ref' | 'definition' | 'keys'
+type Mode =
+  'calls' | 'space' | 'worktree' | 'repo' | 'file' | 'text' | 'symbol' | 'ref' | 'definition' | 'keys'
 const titles: Record<Mode, string> = {
   space: '搜索工作区',
   worktree: '切换基线或需求',
@@ -572,6 +666,7 @@ const titles: Record<Mode, string> = {
   file: '文件',
   text: '全文',
   symbol: 'Go 符号',
+  calls: '调用点',
   definition: '候选定义',
   ref: '同名引用',
   keys: '键盘快捷键',
@@ -584,6 +679,7 @@ let mode: Mode = 'text',
   selected = 0,
   all = false,
   generated = false,
+  skipTests = false,
   regex = false,
   exact = false,
   request: AbortController | undefined,
@@ -638,7 +734,8 @@ function arrange() {
     if (mode === 'space') options.append(action('new-space', '新建工作区', createWorkspace, '＋ 新建工作区'))
     return
   }
-  const tabs: Mode[] = ['text', 'file', 'symbol']
+  const tabs: Mode[] = ['text', 'file', 'symbol', 'calls']
+  if (mode === 'calls') tabs.push('ref')
   if (!tabs.includes(mode)) tabs.unshift(mode)
   for (const m of tabs)
     options.append(
@@ -664,10 +761,16 @@ function arrange() {
     toggle('Aa', '区分大小写', exact, () => (exact = !exact))
     toggle('.*', '正则表达式', regex, () => (regex = !regex))
   }
+  if (mode === 'calls') toggle('排除测试', '排除 Go 测试文件', skipTests, () => (skipTests = !skipTests))
   toggle('生成代码', '包含 Kitex 等生成文件', generated, () => (generated = !generated))
   if (mode !== 'definition') toggle(all ? '全部仓库' : '当前仓库', '切换检索范围', all, () => (all = !all))
 }
-function lookup(kind: 'definition' | 'ref') {
+function lookup(kind: 'definition' | 'ref' | 'calls') {
+  if (current.diff || !current.path) return
+  if (kind === 'calls' && suffix(current.path) !== 'go') {
+    toast('调用点支持 Go 源码')
+    return
+  }
   const word = reader.word()
   if (!word) {
     toast('请先点击代码中的标识符')
@@ -721,6 +824,7 @@ async function run() {
       ['跳转到行', 'Ctrl G'],
       ['跳转到 Go 定义', 'F12 / Ctrl 单击'],
       ['查找同名引用', 'Shift F12'],
+      ['Go 调用点', 'Alt F12'],
       ['折叠侧边栏', 'Ctrl B'],
       ['后退 / 前进', 'Alt ← / →'],
     ]
@@ -732,6 +836,7 @@ async function run() {
     summary.textContent = 'macOS 可使用 ⌘ 代替 Ctrl'
     return
   }
+  $('#resume').hidden = true
   if (mode === 'space') {
     const ac = (request = new AbortController())
     try {
@@ -744,6 +849,7 @@ async function run() {
         if (ac.signal.aborted) return
         spaces = data.Spaces
       }
+      showRecent(spaces)
       for (const space of spaces) {
         const name = space.Name
         if (!name.toLowerCase().includes(q.toLowerCase())) continue
@@ -795,8 +901,21 @@ async function run() {
     }
   } else {
     if (!q) {
-      matches.append(note('输入关键词查找' + titles[mode] + '，或选择已打开的文件'))
-      for (const t of tabs) row(short(t.path), t.repo + '/' + t.path, fileIcon(t.path), () => load(t))
+      const recent = recents().filter(
+        (r) => r.ws === ws && r.worktree === worktree && repos.some((repo) => repo.Name === r.repo),
+      )
+      const pages = [...recent, ...tabs.filter((t) => !recent.some((r) => same(t, r)))]
+      matches.append(
+        note('输入关键词查找' + titles[mode] + (pages.length ? '，或继续阅读最近打开的文件' : '')),
+      )
+      for (const t of pages)
+        row(
+          short(t.path) + (t.diff ? ' · Diff' : ''),
+          t.repo + '/' + t.path,
+          t.diff ? icon('diff') : fileIcon(t.path),
+          () => load(t),
+          'L' + t.line,
+        )
       choose(0)
       return
     }
@@ -814,6 +933,7 @@ async function run() {
           line: String(cursor.line),
           col: String(cursor.col),
           all: all ? '1' : '0',
+          skipTests: mode === 'calls' && skipTests ? '1' : '0',
           generated: generated ? '1' : '0',
           regex: regex ? '1' : '0',
           exact: exact ? '1' : '0',
@@ -822,13 +942,17 @@ async function run() {
       )
       if (ac.signal.aborted || id !== sequence) return
       matches.replaceChildren()
-      summary.textContent = `${res.Items.length}${res.Limited ? '+（已截断）' : ''} 项  ·  ${Math.round(performance.now() - start)} ms   ${mode === 'ref' ? '· 文本匹配，包含声明' : ''}`
+      summary.textContent = `${res.Items.length}${res.Limited ? '+（已截断）' : ''} 项  ·  ${Math.round(performance.now() - start)} ms   ${mode === 'ref' ? '· 文本匹配，包含声明' : mode === 'calls' ? '· Go 同名调用，可能包含不同类型的方法' : ''}`
       for (const h of res.Items) {
         const to = () => load(selection(h.Path, false, h.Line || 1, h.Repo))
         if (mode === 'definition' && res.Items.length === 1 && !res.Limited) {
           modal.close()
           to()
           return
+        }
+        if (h.Kind === 'call') {
+          row(h.Text, h.Name + '  ·  ' + h.Repo + '/' + h.Path, icon('calls'), to, 'L' + h.Line)
+          continue
         }
         const name = h.Name ? (h.Receiver ? h.Receiver + '.' : '') + h.Name : h.Text || short(h.Path)
         row(
@@ -869,7 +993,10 @@ input.onkeydown = (e) => {
     matches.querySelectorAll('button')[selected]?.click()
   }
 }
-modal.onclose = cancel
+// A queued close event can fire after a new search has already opened.
+modal.onclose = () => {
+  if (!modal.open) cancel()
+}
 modal.onclick = (e) => {
   if (!picking() && e.target === modal) modal.close()
 }
@@ -885,6 +1012,27 @@ $('#back').onclick = () => history.back()
 $('#next').onclick = () => history.forward()
 $('#definition').onclick = () => lookup('definition')
 $('#refs').onclick = () => lookup('ref')
+$('#calls').onclick = () => lookup('calls')
+$('#source').onclick = async () => {
+  const id = sequence
+  const page = current
+  let line = sourceLine(reader.view.state.doc.toString(), page.line)
+  if (page.base !== undefined) {
+    try {
+      const edits = await api<string>('diff', { path: page.path })
+      if (id !== sequence) return
+      if (/^\+\+\+ \/dev\/null$/m.test(edits)) {
+        toast('本地文件已删除')
+        return
+      }
+      line = workingLine(edits, line)
+    } catch (e) {
+      if (id === sequence) toast(String(e))
+      return
+    }
+  }
+  void load(selection(page.path, false, line))
+}
 $('#refresh').onclick = () => load(current, 'refresh')
 $('#copy').onclick = async () => {
   try {
@@ -930,7 +1078,7 @@ document.addEventListener(
       }
       if (e.key === 'F12') {
         e.preventDefault()
-        lookup(e.shiftKey ? 'ref' : 'definition')
+        lookup(e.altKey ? 'calls' : e.shiftKey ? 'ref' : 'definition')
       }
       if (mod && k === 'b') {
         e.preventDefault()

@@ -198,7 +198,7 @@ func (a *app) request(ctx context.Context, r *http.Request) (any, error) {
 		col, _ := strconv.Atoi(q.Get("col"))
 		mode := q.Get("mode")
 		return a.find(ctx, search{Mode: mode, Q: q.Get("q"), Path: path, Current: current, Repos: repos, Line: line, Col: col,
-			Generated: q.Get("generated") == "1", Regex: q.Get("regex") == "1", Exact: q.Get("exact") == "1"})
+			SkipTests: q.Get("skipTests") == "1", Generated: q.Get("generated") == "1", Regex: q.Get("regex") == "1", Exact: q.Get("exact") == "1"})
 	case "changes", "diff":
 		switch q.Get("view") {
 		case "branch":

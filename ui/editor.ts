@@ -86,6 +86,11 @@ export class Reader {
     this.view = new EditorView({ parent })
   }
   show(text: string, ext: string, line: number) {
+    // A read-only view can retain the browser selection after losing focus.
+    // Clear it before replacing its DOM so a queued selectionchange cannot
+    // move the new document's cursor to the old selection.
+    const selection = this.view.dom.ownerDocument.getSelection()
+    if (selection && this.view.contentDOM.contains(selection.anchorNode)) selection.removeAllRanges()
     this.view.setState(
       EditorState.create({
         doc: text,
@@ -139,6 +144,15 @@ export class Reader {
       p = s.selection.main.head,
       l = s.doc.lineAt(p)
     this.move(l.number, p - l.from + 1)
+  }
+  readingLine(cursor: number) {
+    const v = this.view
+    const { scrollTop, clientHeight } = v.scrollDOM
+    if (!clientHeight || cursor < 1 || cursor > v.state.doc.lines) return cursor
+    const active = v.lineBlockAt(v.state.doc.line(cursor).from)
+    if (active.bottom >= scrollTop && active.top <= scrollTop + clientHeight) return cursor
+    const block = v.lineBlockAtHeight(scrollTop + clientHeight / 2)
+    return v.state.doc.lineAt(block.from).number
   }
   word() {
     const s = this.view.state,

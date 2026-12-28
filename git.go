@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -77,5 +78,10 @@ func (r repo) diff(ctx context.Context, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "--- /dev/null\n+++ b/" + path + "\n+" + strings.ReplaceAll(strings.TrimSuffix(string(b), "\n"), "\n", "\n+"), nil
+	if len(b) == 0 {
+		return "新增空文件", nil
+	}
+	text := strings.TrimSuffix(string(b), "\n")
+	header := "--- /dev/null\n+++ b/" + path + "\n@@ -0,0 +1," + strconv.Itoa(strings.Count(text, "\n")+1) + " @@\n"
+	return header + "+" + strings.ReplaceAll(text, "\n", "\n+"), nil
 }

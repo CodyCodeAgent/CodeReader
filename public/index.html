@@ -54,6 +54,12 @@
           <div id="crumb"></div>
           <div class="actions">
             <button id="definition" title="跳转到定义 (F12)"><i data-icon="jump"></i>定义</button>
+            <button id="calls" title="查找 Go 调用点 (Alt F12)" hidden>
+              <i data-icon="calls"></i>调用点
+            </button>
+            <button id="source" title="在当前文件中打开对应行" hidden>
+              <i data-icon="file"></i>打开源码
+            </button>
             <button id="refs" title="查找同名引用 (Shift F12)"><i data-icon="refs"></i>引用</button>
             <button id="copy" title="复制文件定位链接"><i data-icon="link"></i></button>
           </div>
@@ -88,6 +94,7 @@
           <kbd>Esc</kbd>
         </button>
       </div>
+      <div id="resume" hidden></div>
       <div id="options"></div>
       <div id="matches"></div>
       <div id="summary"></div>

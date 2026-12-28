@@ -52,6 +52,7 @@ git(
   '-qm',
   'change',
 )
+writeFileSync(join(directory, 'branch.thrift'), '// local header\nstruct Example {\n}\n')
 writeFileSync(join(directory, 'new.go'), 'package shop\n\nfunc Added() {}\n')
 const sibling = join(project, 'services', 'web')
 execFileSync('git', ['clone', '-q', directory, sibling])
