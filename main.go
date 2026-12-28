@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -32,10 +33,14 @@ type app struct {
 
 func main() {
 	root := flag.String("root", ".", "代码根目录")
-	layout := flag.String("layout", "auto", "目录布局 auto / project / folders / services")
+	layout := flag.String("layout", "auto", "目录布局 auto / manual / project / folders / services")
 	port := flag.Int("port", 8787, "本机监听端口")
 	flag.Parse()
 	c, err := newCatalog(*root, *layout)
+	if err != nil {
+		log.Fatal(err)
+	}
+	c.saved, err = openStore(c.root)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -82,7 +87,8 @@ func (a *app) handler() http.Handler {
 			http.Error(w, "请通过本机或 SSH 转发访问", 403)
 			return
 		}
-		if r.Method != "GET" {
+		create := r.Method == "POST" && r.URL.Path == "/api/workspace"
+		if r.Method != "GET" && !create {
 			http.Error(w, "只读服务", 405)
 			return
 		}
@@ -93,6 +99,13 @@ func (a *app) handler() http.Handler {
 		if r.Header.Get("X-Reader") != "1" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 			http.Error(w, "只允许阅读器访问", 403)
 			return
+		}
+		if create {
+			if r.Header.Get("Origin") != "http://"+r.Host || r.Header.Get("Content-Type") != "application/json" {
+				http.Error(w, "请在当前阅读器页面创建工作区", 403)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 8192)
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 		defer cancel()
@@ -116,6 +129,17 @@ func (a *app) handler() http.Handler {
 func (a *app) request(ctx context.Context, r *http.Request) (any, error) {
 	q := r.URL.Query()
 	action := strings.TrimPrefix(r.URL.Path, "/api/")
+	if r.Method == "POST" {
+		var item registration
+		data, err := io.ReadAll(r.Body)
+		if err != nil || json.Unmarshal(data, &item) != nil {
+			return nil, errors.New("工作区参数无效")
+		}
+		return a.register(item)
+	}
+	if action == "directories" {
+		return a.directories(q.Get("path"))
+	}
 	only := q.Get("repo")
 	if action == "workspace" || action == "search" && (q.Get("all") == "1" || q.Get("mode") == "definition") {
 		only = ""
@@ -124,12 +148,22 @@ func (a *app) request(ctx context.Context, r *http.Request) (any, error) {
 	if action == "workspace" && ws == "" {
 		return map[string]any{"Spaces": a.spaces()}, nil
 	}
-	repos, err := a.repos(ws, only)
+	space, err := a.lookup(ws)
+	wt := q.Get("worktree")
+	// Earlier bookmarks used the checkout name as ws. Only resolve these
+	// during page initialization and when there is one unambiguous project.
+	if err != nil && action == "workspace" && wt == "" && q.Get("legacy") == "1" {
+		space, wt, err = a.legacy(ws)
+	}
+	if err != nil {
+		return nil, err
+	}
+	repos, err := space.repos(wt, only)
 	if err != nil {
 		return nil, err
 	}
 	if action == "workspace" {
-		return map[string]any{"Repos": repos}, nil
+		return map[string]any{"Name": space.Name, "Worktree": wt, "Worktrees": space.worktrees(), "Repos": repos}, nil
 	}
 	var current repo
 	for _, item := range repos {

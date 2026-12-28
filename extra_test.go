@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,7 +15,7 @@ func TestReadAPI(t *testing.T) {
 	handler := a.handler()
 	get := func(route string, status int, dst any) {
 		t.Helper()
-		req := httptest.NewRequest("GET", "http://localhost/api/"+route+"&repo=shop&ws="+url.QueryEscape("当前 需求"), nil)
+		req := httptest.NewRequest("GET", "http://localhost/api/"+route+"&repo=shop&ws="+url.QueryEscape(filepath.Base(a.root))+"&worktree="+url.QueryEscape("当前 需求"), nil)
 		req.Header.Set("X-Reader", "1")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
@@ -90,7 +91,7 @@ func TestTextLimits(t *testing.T) {
 
 func TestWorkspaceIsolation(t *testing.T) {
 	a, _ := fixture(t)
-	ws := url.QueryEscape("当前 需求")
+	ws := url.QueryEscape(filepath.Base(a.root)) + "&worktree=" + url.QueryEscape("当前 需求")
 	for _, route := range []string{
 		"file?repo=common&path=main.go",
 		"tree?repo=common&ws=" + ws,

@@ -134,7 +134,7 @@ func (a *app) find(ctx context.Context, s search) (results, error) {
 	args = append(args, "--")
 	roots := map[string]repo{}
 	for _, r := range s.Repos {
-		rel, err := filepath.Rel(a.root, r.dir)
+		rel, err := filepath.Rel(s.Current.root, r.dir)
 		if err != nil || !filepath.IsLocal(rel) {
 			return res, badPath
 		}
@@ -147,7 +147,7 @@ func (a *app) find(ctx context.Context, s search) (results, error) {
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(child, a.rg, args...)
-	cmd.Dir = a.root
+	cmd.Dir = s.Current.root
 	pipe, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return res, errors.New("无法启动 ripgrep")

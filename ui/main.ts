@@ -33,6 +33,7 @@ import {
   FileDiff,
   ListFilter,
 } from 'lucide'
+import { newWorkspace } from './workspaces'
 import { drawChanges, type Review } from './changes'
 import { Reader } from './editor'
 import './style.css'
@@ -131,7 +132,19 @@ interface Page {
 }
 type Params = Record<string, string>
 const empty = (): Page => ({ repo: '', path: '', diff: false, line: 1 })
-const ws = new URLSearchParams(location.search).get('ws') || ''
+const locationParams = new URLSearchParams(location.search)
+let ws = locationParams.get('ws') || ''
+let worktree = locationParams.get('worktree') || ''
+let worktrees: string[] | null = null
+function contextParams(): Params {
+  return worktree ? { ws, worktree } : { ws }
+}
+function openWorkspace(name: string, checkout = '') {
+  const params = new URLSearchParams({ ws: name })
+  if (checkout) params.set('worktree', checkout)
+  location.assign('?' + params)
+}
+const createWorkspace = newWorkspace(openWorkspace)
 let current = empty(),
   tabs: Page[] = [],
   repos: Repo[] = [],
@@ -168,7 +181,7 @@ function fileIcon(path: string) {
   return icon(['mod', 'json', 'yaml', 'thrift', 'proto'].includes(ext) ? 'code' : 'file')
 }
 async function api<T>(route: string, data: Params = {}, signal?: AbortSignal): Promise<T> {
-  const params = new URLSearchParams({ ws, repo: current.repo, ...data })
+  const params = new URLSearchParams({ ...contextParams(), repo: current.repo, ...data })
   const r = await fetch('./api/' + route + '?' + params, { headers: { 'X-Reader': '1' }, signal })
   if (!r.ok) throw new Error((await r.text()).trim())
   return r.json()
@@ -176,7 +189,7 @@ async function api<T>(route: string, data: Params = {}, signal?: AbortSignal): P
 function url(p: Page) {
   const u = new URL(location.href)
   u.search = new URLSearchParams({
-    ws,
+    ...contextParams(),
     repo: p.repo,
     path: p.path,
     line: String(p.line),
@@ -337,7 +350,7 @@ function drawTree(host: HTMLElement, list: Entry[], prefix = '', depth = 0) {
   markTree()
 }
 let reviewRequest: AbortController | undefined,
-  wholeWorkspace = false
+  wholeScope = false
 const bases = new Map<string, string>()
 const comparisons = new Map<string, Review>()
 async function sidebar() {
@@ -360,7 +373,7 @@ async function sidebar() {
         {
           repo: current.repo,
           others,
-          all: wholeWorkspace && others.length > 0,
+          all: wholeScope && others.length > 0,
           bases,
           fetch: async (repo, base, signal) => {
             const data = await api<Review>('changes', { view: 'branch', repo, base }, signal)
@@ -374,7 +387,7 @@ async function sidebar() {
             }
           },
           selectAll: (all) => {
-            wholeWorkspace = all
+            wholeScope = all
             void sidebar()
           },
           open: (repo, path, base) => load({ ...selection(path, true, 1, repo), base }),
@@ -418,10 +431,15 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
   const previous = current
   if (initial || op === 'refresh') {
     try {
-      const data = await api<{ Repos: Repo[] }>('workspace')
+      const data = await api<{ Name: string; Worktree: string; Worktrees: string[] | null; Repos: Repo[] }>(
+        'workspace',
+        initial && !worktree ? { legacy: '1' } : {},
+      )
       if (id !== sequence) return
+      ws = data.Name
+      worktree = data.Worktree
+      worktrees = data.Worktrees
       repos = data.Repos
-      if (!repos.length) throw new Error('该工作区没有可用仓库，请选择其他工作区')
     } catch (e) {
       if (id === sequence) pickWorkspace(String(e))
       return
@@ -430,14 +448,33 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
   const repo = repos.find((r) => r.Name === page.repo) ?? repos.find((r) => r.Git) ?? repos[0]
   document.body.classList.remove('picking')
   $('#space span').textContent = ws
-  $('#space').title = ws
+  $('#space').title = '切换工作区 · ' + ws
+  $('#scope').hidden = !worktrees
+  $('#scope span').textContent = worktree || '基线 · services'
+  $('#scope').title = worktree ? '需求 · ' + worktree : '切换基线或需求'
+  for (const selector of ['#repo', '#changes', '#files', '#find', '#search', '#definition', '#refs', '#copy'])
+    button(selector).disabled = !repo
+  if (!repo) {
+    reviewRequest?.abort()
+    ++sideSeq
+    stopReveal()
+    current = empty()
+    tabs = []
+    renderTabs()
+    $('#tree').replaceChildren(note('没有可用仓库'))
+    $('#repo span').textContent = '暂无仓库'
+    for (const selector of ['#branch', '#origin', '#crumb', '#language']) $(selector).replaceChildren()
+    document.title = ws + ' · Code Reader'
+    history.replaceState({}, '', '?' + new URLSearchParams(contextParams()))
+    showError(worktrees ? '这里还没有可用仓库，请从顶部切换基线或需求' : '未发现可用仓库')
+    return
+  }
   const invalid = !!page.repo && page.repo !== repo.Name
   current = invalid ? selection('', false, 1, repo.Name) : { ...page, repo: repo.Name }
   const switched = initial || current.repo !== previous.repo || op === 'refresh'
   $('#repo span').textContent = repo.Name
   $('#repo').title = repo.Name
   $('#origin').textContent = repo.Git ? 'Git 仓库' : '本地目录'
-  $('#scope').replaceChildren(el('span', 'badge', '工作区'), el('span', '', ws))
   const changes = current.diff || (side === 'changes' && op === 'refresh')
   const newTarget =
     current.base !== undefined &&
@@ -453,7 +490,7 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
         })
         .catch(() => {})
     }
-    if (side !== 'changes' || newTarget || op === 'refresh' || (switched && !wholeWorkspace)) {
+    if (side !== 'changes' || newTarget || op === 'refresh' || (switched && !wholeScope)) {
       side = 'changes'
       void sidebar()
     }
@@ -491,7 +528,7 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
     )
   crumbs.title = repo.Name + '/' + path
   crumbs.scrollLeft = crumbs.scrollWidth
-  document.title = (path ? short(path) + ' · ' : '') + repo.Name + ' · Code Reader'
+  document.title = (path ? short(path) + ' · ' : '') + repo.Name + ' · ' + (worktree || ws) + ' · Code Reader'
   const ext = diff ? 'diff' : suffix(path)
   $('#language').textContent = ext === 'go' ? 'Go' : ext.toUpperCase()
   button('#definition').disabled = ext !== 'go'
@@ -527,9 +564,10 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
   }
 }
 
-type Mode = 'space' | 'repo' | 'file' | 'text' | 'symbol' | 'ref' | 'definition' | 'keys'
+type Mode = 'space' | 'worktree' | 'repo' | 'file' | 'text' | 'symbol' | 'ref' | 'definition' | 'keys'
 const titles: Record<Mode, string> = {
   space: '搜索工作区',
+  worktree: '切换基线或需求',
   repo: '切换仓库',
   file: '文件',
   text: '全文',
@@ -572,14 +610,22 @@ function pickWorkspace(error = '') {
   $('#pickerHead p').textContent = error || '浏览、搜索、跳转和改动对比都限定在所选工作区内。'
   popup('space')
 }
-let spaces: { Name: string; Path: string }[] | undefined
+interface Workspace {
+  Name: string
+  Path: string
+  Layout: string
+}
+let spaces: Workspace[] | undefined
 function popup(next: Mode, q = '') {
   if (next === 'space') spaces = undefined
+  if (!repos.length && !['space', 'worktree', 'keys'].includes(next)) return
   if (picking() && next !== 'space') return
   mode = next
   input.value = q
   input.hidden = mode === 'keys'
-  input.placeholder = ['space', 'repo'].includes(mode) ? titles[mode] + '…' : '搜索' + titles[mode] + '…'
+  input.placeholder = ['space', 'worktree', 'repo'].includes(mode)
+    ? titles[mode] + '…'
+    : '搜索' + titles[mode] + '…'
   if (!modal.open) picking() ? modal.show() : modal.showModal()
   input.focus()
   arrange()
@@ -587,8 +633,9 @@ function popup(next: Mode, q = '') {
 }
 function arrange() {
   options.replaceChildren()
-  if (mode === 'space' || mode === 'repo' || mode === 'keys') {
+  if (mode === 'space' || mode === 'worktree' || mode === 'repo' || mode === 'keys') {
     options.append(el('b', '', mode === 'space' ? '可用工作区' : titles[mode]))
+    if (mode === 'space') options.append(action('new-space', '新建工作区', createWorkspace, '＋ 新建工作区'))
     return
   }
   const tabs: Mode[] = ['text', 'file', 'symbol']
@@ -689,9 +736,9 @@ async function run() {
     const ac = (request = new AbortController())
     try {
       if (!spaces) {
-        const data = await api<{ Spaces: { Name: string; Path: string }[] }>(
+        const data = await api<{ Spaces: Workspace[] }>(
           'workspace',
-          { ws: '', repo: '' },
+          { ws: '', worktree: '', repo: '' },
           ac.signal,
         )
         if (ac.signal.aborted) return
@@ -702,18 +749,38 @@ async function run() {
         if (!name.toLowerCase().includes(q.toLowerCase())) continue
         row(
           name,
-          space.Path === name || space.Path === '.' ? '' : space.Path,
+          space.Path === '.' ? '项目根目录' : space.Path,
           icon(name === ws ? 'check' : 'layers'),
           () => {
-            location.assign('?' + new URLSearchParams({ ws: name }))
+            if (name !== ws || picking()) openWorkspace(name)
           },
-          name === ws ? '当前' : '',
+          name === ws
+            ? '当前'
+            : space.Layout === 'services'
+              ? '基线与需求'
+              : space.Layout === 'project'
+                ? '项目'
+                : '目录',
         )
       }
-      if (!spaces.length) matches.append(note('未发现可用工作区，请检查启动目录'))
+      if (!spaces.length) matches.append(note('还没有工作区。点击「新建工作区」，选择开发机上的项目目录。'))
     } catch (e) {
       if (!ac.signal.aborted) matches.append(note(String(e)))
       return
+    }
+  } else if (mode === 'worktree') {
+    for (const name of ['', ...(worktrees || [])]) {
+      const label = name || '基线 · services'
+      if (!label.toLowerCase().includes(q.toLowerCase())) continue
+      row(
+        label,
+        name ? 'worktrees/' + name : '',
+        icon(name === worktree ? 'check' : 'branch'),
+        () => {
+          if (name !== worktree) openWorkspace(ws, name)
+        },
+        name === worktree ? '当前' : name ? '需求' : '基线',
+      )
     }
   } else if (mode === 'repo') {
     for (const r of repos) {
@@ -808,6 +875,7 @@ modal.onclick = (e) => {
 }
 $('#dismiss').onclick = () => modal.close()
 $('#space').onclick = () => popup('space')
+$('#scope').onclick = () => popup('worktree')
 $('#repo').onclick = () => popup('repo')
 $('#keys').onclick = () => popup('keys')
 $('#find').onclick = $('#search').onclick = () => popup('text')
@@ -848,7 +916,7 @@ grip.onpointermove = (e) => {
 document.addEventListener(
   'keydown',
   (e) => {
-    if (picking()) return
+    if (picking() || document.querySelector('#createWorkspace[open]')) return
     const mod = e.ctrlKey || e.metaKey,
       k = e.key.toLowerCase()
     if (mod && (k === 'k' || k === 'p')) {

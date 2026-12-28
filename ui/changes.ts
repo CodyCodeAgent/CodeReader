@@ -132,7 +132,7 @@ export async function drawChanges(tree: HTMLElement, opt: Options, signal: Abort
     toggle.className = 'review-scope'
     for (const all of [false, true]) {
       const btn = document.createElement('button')
-      btn.textContent = all ? '工作区 · ' + (1 + opt.others.length) : '当前仓库'
+      btn.textContent = all ? '全部仓库 · ' + (1 + opt.others.length) : '当前仓库'
       btn.setAttribute('aria-pressed', String(all === opt.all))
       btn.onclick = () => opt.selectAll(all)
       toggle.append(btn)

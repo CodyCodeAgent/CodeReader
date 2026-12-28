@@ -14,6 +14,9 @@
       <button id="space" class="select">
         <i data-icon="layers"></i><span></span><i data-icon="down"></i>
       </button>
+      <button id="scope" class="select" title="切换基线或需求" hidden>
+        <i data-icon="branch"></i><span></span><i data-icon="down"></i>
+      </button>
       <button id="find"><i data-icon="search"></i><span>搜索代码、文件或符号</span><kbd>Ctrl K</kbd></button>
       <div class="actions">
         <button id="keys" title="快捷键"><i data-icon="keyboard"></i></button
@@ -35,7 +38,6 @@
         <button id="repo" class="select">
           <i data-icon="repo"></i><span>选择仓库</span><i data-icon="swap"></i>
         </button>
-        <div class="scope" id="scope"></div>
         <div id="tree"></div>
       </aside>
       <div id="resize"></div>
@@ -89,6 +91,33 @@
       <div id="options"></div>
       <div id="matches"></div>
       <div id="summary"></div>
+    </dialog>
+    <dialog id="createWorkspace" aria-labelledby="createTitle">
+      <form>
+        <div class="create-heading">
+          <h2 id="createTitle">新建工作区</h2>
+          <button type="button" id="cancelCreate" title="关闭"><i data-icon="x"></i></button>
+        </div>
+        <label for="spaceName">工作区名称</label>
+        <input id="spaceName" autocomplete="off" maxlength="80" placeholder="给这个项目起个名字" required />
+        <label for="folderFilter">开发机目录</label>
+        <div class="folder-browser">
+          <div class="location">
+            <button type="button" id="upDir" title="返回上级目录"><i data-icon="back"></i></button>
+            <code id="dirPath"></code>
+          </div>
+          <div class="folder-filter">
+            <i data-icon="search"></i>
+            <input id="folderFilter" type="search" autocomplete="off" placeholder="筛选当前目录下的文件夹" />
+          </div>
+          <div id="directories"></div>
+        </div>
+        <p id="createHint">点击文件夹进入，当前路径将作为工作区根目录。</p>
+        <div class="submit-row">
+          <button type="button" id="goBack">取消</button>
+          <button type="submit" id="saveSpace">创建并打开</button>
+        </div>
+      </form>
     </dialog>
     <div role="status" id="message" hidden></div>
   </body>

@@ -7,14 +7,16 @@ import (
 	"sort"
 )
 
-// A workspace is identified by a name, never by a path supplied by the browser.
+// Code APIs accept only named workspaces. Directory browsing is confined to root.
 type catalog struct {
 	root   string
 	layout string
+	saved  *workspaceStore
 }
 
 type workspace struct {
-	Name, Path string
+	Name, Path, Layout string
+	dir                string
 }
 
 func newCatalog(root, layout string) (catalog, error) {
@@ -23,13 +25,9 @@ func newCatalog(root, layout string) (catalog, error) {
 		return catalog{}, errors.New("请通过 -root 指定可读目录")
 	}
 	if layout == "auto" {
-		switch {
-		case isDir(filepath.Join(dir, "services")) && (isDir(filepath.Join(dir, "worktrees")) || !project(dir)):
-			layout = "services"
-		case project(dir):
-			layout = "project"
-		default:
-			layout = "folders"
+		layout = detectLayout(dir)
+		if layout == "group" {
+			layout = "manual"
 		}
 	}
 	switch layout {
@@ -37,11 +35,11 @@ func newCatalog(root, layout string) (catalog, error) {
 		if !isDir(filepath.Join(dir, "services")) {
 			return catalog{}, errors.New("缺少 services 目录")
 		}
-	case "folders", "project":
+	case "folders", "project", "manual":
 	default:
-		return catalog{}, errors.New("未知目录布局，请使用 auto、project、folders 或 services")
+		return catalog{}, errors.New("未知目录布局，请使用 auto、manual、project、folders 或 services")
 	}
-	return catalog{dir, layout}, nil
+	return catalog{root: dir, layout: layout}, nil
 }
 
 func project(dir string) bool {
@@ -53,43 +51,130 @@ func project(dir string) bool {
 	return false
 }
 
-func (c catalog) parent() string {
-	if c.layout == "services" {
-		return filepath.Join(c.root, "worktrees")
+func detectLayout(dir string) string {
+	if isDir(filepath.Join(dir, "services")) && (isDir(filepath.Join(dir, "worktrees")) || !project(dir)) {
+		return "services"
 	}
-	return c.root
+	if project(dir) {
+		return "project"
+	}
+	return "group"
+}
+
+func (c catalog) space(name, rel, layout string) (workspace, error) {
+	dir, err := c.directory(rel)
+	if err != nil {
+		return workspace{}, err
+	}
+	if layout == "" {
+		layout = detectLayout(dir)
+	}
+	return workspace{Name: name, Path: rel, Layout: layout, dir: dir}, nil
+}
+
+func (c catalog) lookup(name string) (workspace, error) {
+	if name == "" {
+		return workspace{}, badPath
+	}
+	switch c.layout {
+	case "folders":
+		if visible(name) {
+			if ws, err := c.space(name, name, ""); err == nil {
+				return ws, nil
+			}
+		}
+	case "services", "project":
+		if name == filepath.Base(c.root) {
+			return c.space(name, ".", c.layout)
+		}
+	}
+	if c.saved != nil {
+		if rel, ok := c.saved.lookup(name); ok {
+			return c.space(name, rel, "")
+		}
+	}
+	return workspace{}, badPath
 }
 
 func (c catalog) spaces() []workspace {
-	if c.layout == "project" {
-		return []workspace{{filepath.Base(c.root), "."}}
-	}
-	spaces := []workspace{}
-	if c.layout == "services" {
-		spaces = append(spaces, workspace{"services", "services"})
-	}
-	parent := c.parent()
-	if isDir(parent) {
-		items, _ := os.ReadDir(parent)
+	out := []workspace{}
+	if c.layout == "folders" {
+		items, _ := os.ReadDir(c.root)
 		for _, item := range items {
-			if !item.IsDir() || !visible(item.Name()) || c.layout == "services" && item.Name() == "services" {
-				continue
+			if item.IsDir() && visible(item.Name()) {
+				if ws, err := c.space(item.Name(), item.Name(), ""); err == nil {
+					out = append(out, ws)
+				}
 			}
-			rel, _ := filepath.Rel(c.root, filepath.Join(parent, item.Name()))
-			spaces = append(spaces, workspace{item.Name(), rel})
+		}
+	} else if c.layout != "manual" {
+		if ws, err := c.lookup(filepath.Base(c.root)); err == nil {
+			out = append(out, ws)
 		}
 	}
-	return spaces
+	if c.saved != nil {
+		for _, entry := range c.saved.entries() {
+			if ws, err := c.space(entry.Name, entry.Path, ""); err == nil {
+				out = append(out, ws)
+			}
+		}
+	}
+	return out
 }
 
-func (c catalog) repos(ws, only string) ([]repo, error) {
-	if ws == "" || (only != "" && !visible(only)) {
+func (c catalog) legacy(ws string) (workspace, string, error) {
+	var project workspace
+	for _, space := range c.spaces() {
+		if space.Layout != "services" {
+			continue
+		}
+		if project.Name != "" {
+			return workspace{}, "", badPath
+		}
+		project = space
+	}
+	if project.Name == "" {
+		return workspace{}, "", badPath
+	}
+	if ws == "services" {
+		ws = ""
+	}
+	return project, ws, nil
+}
+
+func (w workspace) worktrees() []string {
+	if w.Layout != "services" {
+		return nil
+	}
+	root := filepath.Join(w.dir, "worktrees")
+	names := []string{}
+	if isDir(root) {
+		items, _ := os.ReadDir(root)
+		for _, e := range items {
+			if e.IsDir() && visible(e.Name()) {
+				names = append(names, e.Name())
+			}
+		}
+	}
+	return names
+}
+
+func (w workspace) repos(worktree, only string) ([]repo, error) {
+	if !isDir(w.dir) || only != "" && !visible(only) {
 		return nil, badPath
+	}
+	dir := w.dir
+	if worktree != "" {
+		parent := filepath.Join(dir, "worktrees")
+		dir = filepath.Join(parent, worktree)
+		if w.Layout != "services" || !visible(worktree) || !isDir(parent) || !isDir(dir) {
+			return nil, badPath
+		}
 	}
 	found := map[string]repo{}
 	add := func(name, dir string) {
 		_, err := os.Lstat(filepath.Join(dir, ".git"))
-		found[name] = repo{Name: name, Git: err == nil, dir: dir}
+		found[name] = repo{Name: name, Git: err == nil, dir: dir, root: w.dir}
 	}
 	// Empty submodule placeholders must not turn into browsable repositories.
 	scan := func(parent string, projectsOnly bool, filter string) {
@@ -130,32 +215,18 @@ func (c catalog) repos(ws, only string) ([]repo, error) {
 		}
 	}
 	switch {
-	case c.layout == "project":
-		if ws != filepath.Base(c.root) || !isDir(c.root) {
-			return nil, badPath
-		}
-		add(ws, c.root)
-	case c.layout == "services" && ws == "services":
-		scan(filepath.Join(c.root, "services"), false, only)
+	case w.Layout == "services" && worktree == "":
+		scan(filepath.Join(dir, "services"), false, only)
+	case w.Layout == "services" && isDir(filepath.Join(dir, "services")):
+		scan(dir, true, only)
+		scan(filepath.Join(dir, "services"), false, only)
+	case w.Layout == "project" || project(dir):
+		add(filepath.Base(dir), dir)
 	default:
-		parent := c.parent()
-		dir := filepath.Join(parent, ws)
-		if !visible(ws) || !isDir(parent) || !isDir(dir) {
-			return nil, badPath
-		}
-		services := filepath.Join(dir, "services")
-		if isDir(services) && (c.layout == "services" || !project(dir)) {
-			scan(dir, true, only)
-			scan(services, false, only)
-		} else if project(dir) {
-			add(ws, dir)
-		} else {
-			// A directory can group multiple sibling projects. Determine this
-			// independently of 'only' so a filtered request cannot change roots.
-			scan(dir, true, "")
-			if len(found) == 0 {
-				add(ws, dir)
-			}
+		// Determine grouping independently of the requested repository.
+		scan(dir, true, "")
+		if len(found) == 0 {
+			add(filepath.Base(dir), dir)
 		}
 	}
 	out := []repo{}

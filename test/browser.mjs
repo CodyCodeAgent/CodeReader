@@ -8,8 +8,10 @@ import { chromium } from 'playwright-core'
 import { checkEditor } from './editor.mjs'
 
 const hub = mkdtempSync(join(tmpdir(), 'reader-check-'))
-const directory = join(hub, 'services', 'shop')
-const other = join(hub, 'worktrees', '演示', 'services', 'shop')
+const projects = join(hub, 'projects')
+const project = join(projects, 'suite')
+const directory = join(project, 'services', 'shop')
+const other = join(project, 'worktrees', '演示', 'services', 'shop')
 mkdirSync(directory, { recursive: true })
 mkdirSync(other, { recursive: true })
 writeFileSync(join(directory, 'handler.go'), 'package shop\n\nfunc Start(){\n    Target()\n}\n')
@@ -51,11 +53,13 @@ git(
   'change',
 )
 writeFileSync(join(directory, 'new.go'), 'package shop\n\nfunc Added() {}\n')
-const sibling = join(hub, 'services', 'web')
+const sibling = join(project, 'services', 'web')
 execFileSync('git', ['clone', '-q', directory, sibling])
 writeFileSync(join(sibling, 'new.go'), 'package web\n\nfunc WebOnly() {}\n')
-const server = spawn('./code-reader', ['-root', hub, '-port', '0'], {
-  env: { ...process.env, XDG_CACHE_HOME: join(hub, 'cache') },
+mkdirSync(join(projects, 'examples', 'site'), { recursive: true })
+writeFileSync(join(projects, 'examples', 'site', 'main.go'), 'package sample\nfunc Independent() {}')
+const server = spawn('./code-reader', ['-root', projects, '-layout', 'manual', '-port', '0'], {
+  env: { ...process.env, XDG_CONFIG_HOME: join(hub, 'config'), XDG_CACHE_HOME: join(hub, 'cache') },
 })
 let browser
 try {
@@ -74,15 +78,29 @@ try {
   })
   await page.goto(url)
   await page.locator('#pickerHead').waitFor()
-  await page.locator('#matches button').filter({ hasText: 'services' }).waitFor()
+  await page.locator('#matches .note').waitFor()
   await page.keyboard.press('Escape')
   await page.keyboard.press('Control+k')
   assert.deepEqual(requests, ['/api/workspace'])
-  await page.locator('dialog input').fill('service')
-  await page.locator('#matches mark').waitFor()
-  assert.deepEqual(requests, ['/api/workspace'])
-  await page.locator('#matches button').filter({ hasText: 'services' }).click()
-  await page.waitForURL((url) => url.searchParams.get('ws') === 'services')
+  await page.locator('.new-space').click()
+  await page.locator('#folderFilter').fill('sui')
+  const dir = page.locator('#directories button[title="suite"]')
+  await dir.waitFor()
+  assert.equal(await page.locator('#directories button').count(), 1)
+  await dir.click()
+  await page.locator('#dirPath').filter({ hasText: '/suite' }).waitFor()
+  assert.equal(await page.locator('#spaceName').inputValue(), 'suite')
+  await page.locator('#spaceName').fill('My project')
+  await page.locator('#saveSpace').click()
+  await page.waitForURL((url) => url.searchParams.get('ws') === 'My project')
+  await page.locator('#scope').waitFor()
+  assert.equal(await page.locator('#space span').innerText(), 'My project')
+  assert.match(await page.locator('#scope span').innerText(), /services/)
+  await page.locator('#space').click()
+  await page.locator('#matches .result').waitFor()
+  assert.equal(await page.locator('#matches .result').count(), 1)
+  assert.doesNotMatch(await page.locator('#matches').innerText(), /演示/)
+  await page.keyboard.press('Escape')
   await checkEditor(page)
   console.log('OK editor')
   if (!process.env.EDITOR_ONLY) {

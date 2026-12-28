@@ -51,10 +51,10 @@ func TestBranchReview(t *testing.T) {
 	git("update-ref", "refs/remotes/origin/feat/one", "HEAD")
 	git("remote", "add", "origin", dir)
 	git("branch", "--set-upstream-to=origin/feat/one", "feat/one")
-	a := app{catalog: catalog{hub, "services"}, workers: make(chan struct{}, 1)}
+	a := app{catalog: catalog{root: hub, layout: "services"}, workers: make(chan struct{}, 1)}
 	get := func(endpoint string, code int, dst any) {
 		t.Helper()
-		req := httptest.NewRequest("GET", "http://localhost/api/"+endpoint+"&repo=shop&ws=需求", nil)
+		req := httptest.NewRequest("GET", "http://localhost/api/"+endpoint+"&repo=shop&ws="+filepath.Base(hub)+"&worktree=需求", nil)
 		req.Header.Set("X-Reader", "1")
 		w := httptest.NewRecorder()
 		a.handler().ServeHTTP(w, req)

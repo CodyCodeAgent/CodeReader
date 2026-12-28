@@ -51,8 +51,8 @@ func(s *Service) Run(){
 	if err := os.Symlink(hub+"/services/common", d+"leak"); err != nil {
 		t.Fatal(err)
 	}
-	c := catalog{hub, "services"}
-	repos, err := c.repos("当前 需求", "")
+	c := catalog{root: hub, layout: "services"}
+	repos, err := c.repos(filepath.Base(hub), "当前 需求", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,13 +82,13 @@ func TestWorkspaceAndGuards(t *testing.T) {
 			t.Error(p)
 		}
 	}
-	if _, err := a.repos("..", ""); err == nil {
+	if _, err := a.repos("..", "", ""); err == nil {
 		t.Error("workspace escaped")
 	}
-	if _, err := a.repos("missing", ""); err == nil {
+	if _, err := a.repos("missing", "", ""); err == nil {
 		t.Error("missing workspace selected baseline")
 	}
-	rs, _ := a.repos("services", "")
+	rs, _ := a.repos(filepath.Base(a.root), "", "")
 	if len(rs) != 2 || rs[1].Name != "shop" {
 		t.Error(rs)
 	}
@@ -96,7 +96,7 @@ func TestWorkspaceAndGuards(t *testing.T) {
 		host, method, header string
 		code                 int
 	}{
-		{"localhost:8787", "GET", "1", 200}, {"bad.example", "GET", "1", 403}, {"localhost", "POST", "1", 405}, {"localhost", "GET", "", 403},
+		{"localhost:8787", "GET", "1", 200}, {"bad.example", "GET", "1", 403}, {"localhost", "POST", "1", 403}, {"localhost", "GET", "", 403},
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(tc.method, "http://"+tc.host+"/api/workspace", nil)
@@ -185,7 +185,7 @@ func TestPackageBoundary(t *testing.T) {
 		}
 	}
 	for _, r := range repos {
-		items, err := a.repos("当前 需求", r.Name)
+		items, err := a.repos(filepath.Base(a.root), "当前 需求", r.Name)
 		if err != nil || len(items) != 1 || items[0] != r {
 			t.Fatal(items, err)
 		}

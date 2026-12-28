@@ -23,9 +23,9 @@ var (
 )
 
 type repo struct {
-	Name string
-	Git  bool
-	dir  string
+	Name      string
+	Git       bool
+	dir, root string
 }
 
 type entry struct {

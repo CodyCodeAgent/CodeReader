@@ -110,7 +110,6 @@ footer,
 #crumb,
 .history,
 .caption,
-.scope,
 #query,
 #options,
 .key,
@@ -145,7 +144,6 @@ header {
 .symbol span,
 .primary,
 .secondary,
-.scope span,
 .tab .open {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -284,7 +282,7 @@ aside {
   letter-spacing: 0.4px;
 }
 #repo {
-  margin: 0 12px;
+  margin: 0 12px 10px;
   flex: none;
   border: 1px solid var(--line);
   background: var(--canvas);
@@ -296,12 +294,6 @@ aside {
   border-color: var(--faint);
 }
 #repo svg {
-  color: var(--muted);
-}
-.scope {
-  margin: 13px 15px 8px;
-  gap: 7px;
-  font: 12px/18px var(--mono);
   color: var(--muted);
 }
 .badge {
@@ -861,6 +853,7 @@ body.mod #editor .cm-line {
 #pickerHead,
 .picking main,
 .picking footer,
+.picking #scope,
 .picking #space,
 .picking #find,
 .picking #keys,
@@ -878,14 +871,14 @@ body.picking {
 .picking header {
   justify-content: space-between;
 }
-.picking dialog {
+.picking dialog:not(#createWorkspace) {
   position: static;
   margin: auto;
   width: min(620px, 92vw);
   max-height: calc(100dvh - 84px);
   box-shadow: 0 12px 42px #0c23410d;
 }
-.picking dialog[open] {
+.picking dialog:not(#createWorkspace)[open] {
   display: flex;
   flex-direction: column;
 }
@@ -946,7 +939,7 @@ body.picking {
   .picking #summary {
     display: none;
   }
-  .picking dialog {
+  .picking dialog:not(#createWorkspace) {
     padding-top: 12px;
   }
 }
@@ -1096,4 +1089,169 @@ body.picking {
 }
 .removed {
   color: var(--red);
+}
+
+#scope {
+  max-width: min(30vw, 350px);
+  color: #dce6f4;
+  margin-left: -12px;
+  border: 1px solid #3d4e64;
+}
+#scope[hidden] {
+  display: none;
+}
+#scope svg:first-child {
+  color: #59dcbc;
+}
+#find {
+  min-width: 0;
+}
+.new-space,
+#saveSpace {
+  background: var(--accent);
+  color: var(--canvas);
+  font-weight: 600;
+  padding: 7px 13px;
+}
+.new-space {
+  font-size: 13px;
+  margin-left: auto;
+}
+.new-space:hover:enabled,
+#saveSpace:hover:enabled {
+  background: color-mix(in srgb, var(--accent) 85%, var(--text));
+  color: var(--canvas);
+}
+.result small {
+  margin-left: auto;
+  color: var(--muted);
+}
+#createWorkspace {
+  width: min(590px, 94vw);
+  max-height: 92dvh;
+  margin: auto;
+  overflow: auto;
+  padding: 22px 26px;
+}
+.create-heading,
+.submit-row,
+.location,
+.folder-filter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.create-heading {
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.create-heading h2 {
+  margin: 0;
+  font-size: 20px;
+}
+#createWorkspace label {
+  display: block;
+  margin: 13px 0 6px;
+  font-weight: 600;
+}
+#spaceName,
+.folder-browser {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+#spaceName {
+  padding: 9px 11px;
+}
+#spaceName:focus,
+.folder-browser:focus-within {
+  outline: none;
+  border-color: var(--accent);
+}
+.location,
+.folder-filter {
+  height: 40px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.location {
+  background: var(--panel);
+}
+#upDir,
+#cancelCreate {
+  height: 27px;
+  width: 27px;
+  flex: none;
+}
+#dirPath {
+  overflow: auto;
+  white-space: nowrap;
+  font: 12px var(--mono);
+  color: var(--text);
+  scrollbar-width: thin;
+}
+#folderFilter {
+  flex: 1;
+  outline: 0;
+  min-width: 0;
+  color: var(--text);
+}
+#directories {
+  height: clamp(132px, 30dvh, 285px);
+  overflow: auto;
+  padding: 5px;
+  scrollbar-width: thin;
+}
+#directories button {
+  height: 34px;
+  width: 100%;
+  padding: 0 10px;
+  justify-content: flex-start;
+  gap: 10px;
+}
+#directories button svg:first-child {
+  color: var(--blue);
+}
+#directories button svg:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
+#createHint {
+  margin: 8px 0 20px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#createHint.error {
+  color: var(--red);
+}
+.submit-row {
+  justify-content: flex-end;
+}
+.submit-row button {
+  padding: 8px 16px;
+}
+#goBack {
+  border: 1px solid var(--line);
+}
+@media (max-width: 760px) {
+  #scope {
+    margin: 0;
+    padding: 0 5px;
+    max-width: 36vw;
+  }
+  #space {
+    max-width: 27vw;
+  }
+  #scope svg:first-child,
+  #space svg:first-child {
+    display: none;
+  }
+  #createWorkspace {
+    padding: 14px;
+  }
+  #find {
+    min-width: 30px;
+  }
 }
