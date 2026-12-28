@@ -1,0 +1,81 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+func (r repo) git(ctx context.Context, args ...string) (string, error) {
+	if _, err := os.Lstat(filepath.Join(r.dir, ".git")); err != nil {
+		return "", errors.New("当前目录没有独立 Git 仓库")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"}, args...)...)
+	cmd.Dir = r.dir
+	out, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return "", errors.New("无法启动 Git")
+	}
+	b, err := io.ReadAll(io.LimitReader(out, maxFile+1))
+	if err != nil || len(b) > maxFile {
+		cancel()
+		cmd.Wait()
+		return "", badFile
+	}
+	if cmd.Wait() != nil {
+		return "", errors.New("当前仓库无法读取 Git 信息")
+	}
+	return string(b), nil
+}
+
+func (r repo) changes(ctx context.Context) ([]hit, error) {
+	raw, err := r.git(ctx, "-c", "status.renames=false", "status", "--porcelain=v1", "--ignore-submodules=all", "-z", "-uall")
+	if err != nil {
+		return nil, err
+	}
+	items := []hit{}
+	for _, part := range strings.Split(raw, "\x00") {
+		if len(part) < 4 {
+			continue
+		}
+		path := part[3:]
+		if !validSourcePath(path) {
+			continue
+		}
+		items = append(items, hit{Repo: r.Name, Path: path, Text: strings.TrimSpace(part[:2])})
+	}
+	return items, nil
+}
+
+func (r repo) diff(ctx context.Context, path string) (string, error) {
+	if !validSourcePath(path) {
+		return "", badPath
+	}
+	out, err := r.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "HEAD", "--", path)
+	if out != "" {
+		return out, err
+	}
+	// In a new repository HEAD may not exist yet. Only render a new
+	// file when git confirms this exact path is untracked or added.
+	status, statusErr := r.git(ctx, "-c", "status.renames=false", "status", "--porcelain=v1", "-z", "-uall", "--", path)
+	if statusErr != nil {
+		return "", statusErr
+	}
+	if len(status) < 4 || status[3:] != path+"\x00" || (status[:2] != "??" && status[0] != 'A') {
+		if err != nil {
+			return "", err
+		}
+		return "此文件与 HEAD 一致", nil
+	}
+	b, err := r.read(path)
+	if err != nil {
+		return "", err
+	}
+	return "--- /dev/null\n+++ b/" + path + "\n+" + strings.ReplaceAll(strings.TrimSuffix(string(b), "\n"), "\n", "\n+"), nil
+}

@@ -1,0 +1,185 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed public
+var assets embed.FS
+
+type app struct {
+	catalog
+	rg      string
+	db      *sql.DB
+	workers chan struct{}
+}
+
+func main() {
+	root := flag.String("root", ".", "代码根目录")
+	layout := flag.String("layout", "auto", "目录布局 auto / project / folders / services")
+	port := flag.Int("port", 8787, "本机监听端口")
+	flag.Parse()
+	c, err := newCatalog(*root, *layout)
+	if err != nil {
+		log.Fatal(err)
+	}
+	rg, err := exec.LookPath("rg")
+	if err != nil {
+		log.Fatal("需要将 ripgrep (rg) 加入 PATH")
+	}
+	if _, err := fs.Stat(assets, "public/app.js"); err != nil {
+		log.Fatal("请先通过 make build 打包前端")
+	}
+	a := &app{catalog: c, rg: rg, workers: make(chan struct{}, 4)}
+	if cache, err := os.UserCacheDir(); err == nil {
+		base := filepath.Join(cache, "code-reader")
+		if os.MkdirAll(base, 0700) == nil {
+			a.db, err = openCache(filepath.Join(base, "symbols-v1.db"))
+			if err != nil {
+				log.Print("缓存不可用，改用即时解析")
+			}
+		}
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", *port)
+	srv := http.Server{Addr: addr, Handler: a.handler(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: time.Minute}
+	ln, err := net.Listen("tcp4", addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("Code Reader   http://%s", ln.Addr())
+	log.Fatal(srv.Serve(ln))
+}
+
+func (a *app) handler() http.Handler {
+	files, _ := fs.Sub(assets, "public")
+	web := http.FileServer(http.FS(files))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			host = r.Host
+		}
+		if host != "localhost" && host != "127.0.0.1" && host != "::1" {
+			http.Error(w, "请通过本机或 SSH 转发访问", 403)
+			return
+		}
+		if r.Method != "GET" {
+			http.Error(w, "只读服务", 405)
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			web.ServeHTTP(w, r)
+			return
+		}
+		if r.Header.Get("X-Reader") != "1" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			http.Error(w, "只允许阅读器访问", 403)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+		defer cancel()
+		select {
+		case a.workers <- struct{}{}:
+			defer func() { <-a.workers }()
+		case <-ctx.Done():
+			http.Error(w, "服务繁忙", 503)
+			return
+		}
+		data, err := a.request(ctx, r)
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		json.NewEncoder(w).Encode(data)
+	})
+}
+
+func (a *app) request(ctx context.Context, r *http.Request) (any, error) {
+	q := r.URL.Query()
+	action := strings.TrimPrefix(r.URL.Path, "/api/")
+	only := q.Get("repo")
+	if action == "workspace" || action == "search" && (q.Get("all") == "1" || q.Get("mode") == "definition") {
+		only = ""
+	}
+	ws := q.Get("ws")
+	if action == "workspace" && ws == "" {
+		return map[string]any{"Spaces": a.spaces()}, nil
+	}
+	repos, err := a.repos(ws, only)
+	if err != nil {
+		return nil, err
+	}
+	if action == "workspace" {
+		return map[string]any{"Repos": repos}, nil
+	}
+	var current repo
+	for _, item := range repos {
+		if item.Name == q.Get("repo") {
+			current = item
+			break
+		}
+	}
+	if current.Name == "" {
+		return nil, badPath
+	}
+	path := q.Get("path")
+	switch action {
+	case "tree":
+		items, err := current.tree(path)
+		if err != nil {
+			return nil, err
+		}
+		branch := ""
+		if path == "" {
+			branch, _ = current.git(ctx, "rev-parse", "--abbrev-ref", "HEAD")
+		}
+		return map[string]any{"Entries": items, "Branch": strings.TrimSpace(branch)}, nil
+	case "file":
+		b, err := current.read(path)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"Source": string(b), "Outline": a.outline(path, b)}, nil
+	case "search":
+		line, _ := strconv.Atoi(q.Get("line"))
+		col, _ := strconv.Atoi(q.Get("col"))
+		mode := q.Get("mode")
+		return a.find(ctx, search{Mode: mode, Q: q.Get("q"), Path: path, Current: current, Repos: repos, Line: line, Col: col,
+			Generated: q.Get("generated") == "1", Regex: q.Get("regex") == "1", Exact: q.Get("exact") == "1"})
+	case "changes", "diff":
+		switch q.Get("view") {
+		case "branch":
+			if action == "changes" {
+				return current.review(ctx, q.Get("base"))
+			}
+			return current.branchDiff(ctx, q.Get("base"), path, q.Get("revision"))
+		case "":
+			if action == "changes" {
+				return current.changes(ctx)
+			}
+			return current.diff(ctx, path)
+		default:
+			return nil, errors.New("未知的比较范围")
+		}
+	}
+	return nil, errors.New("未知操作")
+}

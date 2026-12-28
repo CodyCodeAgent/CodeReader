@@ -1,0 +1,906 @@
+import { gotoLine, openSearchPanel } from '@codemirror/search'
+import {
+  createElement,
+  Layers,
+  ChevronDown,
+  ChevronsUpDown,
+  Search,
+  Keyboard,
+  Moon,
+  Sun,
+  Files,
+  GitBranch,
+  PanelLeft,
+  PanelRight,
+  RefreshCw,
+  Book,
+  ArrowLeft,
+  ArrowRight,
+  CornerDownRight,
+  TextSearch,
+  Link2,
+  ListTree,
+  LockKeyhole,
+  FolderClosed,
+  FolderOpen,
+  FileText,
+  ChevronRight,
+  X,
+  Braces,
+  SquareFunction,
+  FileCode,
+  Check,
+  FileDiff,
+  ListFilter,
+} from 'lucide'
+import { drawChanges, type Review } from './changes'
+import { Reader } from './editor'
+import './style.css'
+
+const icons = {
+  layers: Layers,
+  down: ChevronDown,
+  swap: ChevronsUpDown,
+  search: Search,
+  keyboard: Keyboard,
+  moon: Moon,
+  sun: Sun,
+  files: Files,
+  branch: GitBranch,
+  left: PanelLeft,
+  right: PanelRight,
+  refresh: RefreshCw,
+  repo: Book,
+  back: ArrowLeft,
+  next: ArrowRight,
+  jump: CornerDownRight,
+  refs: TextSearch,
+  link: Link2,
+  list: ListTree,
+  lock: LockKeyhole,
+  folder: FolderClosed,
+  opened: FolderOpen,
+  file: FileText,
+  chevron: ChevronRight,
+  x: X,
+  type: Braces,
+  func: SquareFunction,
+  code: FileCode,
+  check: Check,
+  diff: FileDiff,
+  filter: ListFilter,
+}
+type Icon = keyof typeof icons
+const icon = (name: Icon) => createElement(icons[name], { width: '16', height: '16', 'stroke-width': '1.8' })
+const $ = (s: string) => document.querySelector<HTMLElement>(s)!
+const button = (s: string) => $(s) as HTMLButtonElement
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') {
+  const node = document.createElement(tag)
+  node.className = cls
+  node.textContent = text
+  return node
+}
+function action(cls: string, title: string, fn: () => void, ...children: (Node | string)[]) {
+  const btn = el('button', cls)
+  btn.title = title
+  btn.append(...children)
+  btn.onclick = fn
+  return btn
+}
+function note(text: string) {
+  return el('p', 'note', text)
+}
+let timer = 0
+function toast(msg: string) {
+  $('#message').hidden = false
+  $('#message').textContent = msg
+  clearTimeout(timer)
+  timer = window.setTimeout(() => ($('#message').hidden = true), 3000)
+}
+document
+  .querySelectorAll<HTMLElement>('[data-icon]')
+  .forEach((i) => i.replaceWith(icon(i.dataset.icon as Icon)))
+document
+  .querySelectorAll<HTMLButtonElement>('button[title]')
+  .forEach((b) => b.setAttribute('aria-label', b.title))
+interface Repo {
+  Name: string
+  Git: boolean
+}
+interface Entry {
+  Name: string
+  Dir: boolean
+}
+interface Sym {
+  Name: string
+  Receiver: string
+  Kind: string
+  Line: number
+}
+interface Hit extends Sym {
+  Repo: string
+  Path: string
+  Text: string
+}
+interface Page {
+  repo: string
+  path: string
+  diff: boolean
+  base?: string
+  line: number
+}
+type Params = Record<string, string>
+const empty = (): Page => ({ repo: '', path: '', diff: false, line: 1 })
+const ws = new URLSearchParams(location.search).get('ws') || ''
+let current = empty(),
+  tabs: Page[] = [],
+  repos: Repo[] = [],
+  outline: Sym[] = []
+let side = 'files',
+  sequence = 0,
+  sideSeq = 0,
+  historyEnd = history.state?.n || 0
+const status = $('#position')
+const reader = new Reader(
+  $('#editor'),
+  (line, col) => {
+    current.line = line
+    status.textContent = `行 ${line}，列 ${col}`
+    const index = outline.findLastIndex((s) => s.Line <= line)
+    const active = $('#symbols').children[index]
+    if (active?.classList.contains('active')) return
+    $('#symbols .active')?.classList.remove('active')
+    if (active) {
+      active.classList.add('active')
+      active.scrollIntoView({ block: 'nearest' })
+    }
+  },
+  () => lookup('definition'),
+)
+const short = (p: string) => p.split('/').pop() || p
+const suffix = (p: string) => p.split('.').pop()?.toLowerCase() || ''
+const same = (a: Page, b: Page) =>
+  a.path === b.path && a.repo === b.repo && a.diff === b.diff && a.base === b.base
+function fileIcon(path: string) {
+  const ext = suffix(path)
+  if (ext === 'go') return el('span', 'go', 'Go')
+  if (['js', 'ts', 'py', 'sql'].includes(ext)) return el('span', 'ext', ext.toUpperCase())
+  return icon(['mod', 'json', 'yaml', 'thrift', 'proto'].includes(ext) ? 'code' : 'file')
+}
+async function api<T>(route: string, data: Params = {}, signal?: AbortSignal): Promise<T> {
+  const params = new URLSearchParams({ ws, repo: current.repo, ...data })
+  const r = await fetch('./api/' + route + '?' + params, { headers: { 'X-Reader': '1' }, signal })
+  if (!r.ok) throw new Error((await r.text()).trim())
+  return r.json()
+}
+function url(p: Page) {
+  const u = new URL(location.href)
+  u.search = new URLSearchParams({
+    ws,
+    repo: p.repo,
+    path: p.path,
+    line: String(p.line),
+    ...(p.base !== undefined ? { diff: 'branch', base: p.base } : p.diff ? { diff: '1' } : {}),
+  }).toString()
+  return u.href
+}
+function controls() {
+  button('#back').disabled = !history.state?.n
+  button('#next').disabled = !(history.state?.n < historyEnd)
+}
+function remember() {
+  if (current.repo) history.replaceState(history.state, '', url(current))
+}
+function renderTabs() {
+  const host = $('#tabs')
+  host.replaceChildren()
+  for (const tab of tabs) {
+    const active = same(tab, current),
+      name = short(tab.path)
+    const wrap = el('div', 'tab' + (active ? ' active' : ''))
+    wrap.append(
+      action(
+        'open',
+        tab.repo + '/' + tab.path + (tab.base ? ' · 对比 ' + tab.base : ''),
+        () => load(tab),
+        tab.diff ? icon('diff') : fileIcon(name),
+        name + (tab.base !== undefined ? ' · 分支' : tab.diff ? ' · 本地' : ''),
+      ),
+      action(
+        'close',
+        '关闭 ' + name,
+        () => {
+          tabs = tabs.filter((t) => !same(t, tab))
+          if (active) load(tabs.at(-1) ?? { ...empty(), repo: tab.repo })
+          else renderTabs()
+        },
+        icon('x'),
+      ),
+    )
+    host.append(wrap)
+  }
+  $('#tabs .active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+function drawOutline() {
+  const host = $('#symbols')
+  host.replaceChildren()
+  $('#outlineTitle').textContent = current.diff ? '改动区块' : '文件大纲'
+  $('#outline small').textContent = String(outline.length)
+  if (!outline.length) host.append(note(current.diff ? '正在查看改动' : '打开 Go 文件查看大纲'))
+  for (const s of outline) {
+    const kind = s.Kind === 'diff' ? 'diff' : ['func', 'method'].includes(s.Kind) ? 'func' : 'type'
+    const label = (s.Receiver ? s.Receiver + '.' : '') + s.Name
+    host.append(
+      action(
+        'symbol ' + kind,
+        label + ' · ' + s.Line,
+        () => {
+          reader.goto(s.Line)
+          remember()
+        },
+        icon(kind),
+        el('span', '', s.Name),
+        el('small', '', String(s.Line)),
+      ),
+    )
+  }
+}
+// Highlighting a file is independent of scrolling to it. Only explicit
+// navigation may expand ancestors or move the file browser.
+function markTree() {
+  const tree = $('#tree')
+  for (const b of tree.querySelectorAll<HTMLElement>('[data-file]')) {
+    const match =
+      b.dataset.file === current.path &&
+      (side === 'files' ||
+        (current.diff &&
+          b.dataset.repo === current.repo &&
+          b.dataset.base ===
+            (current.base === '' ? comparisons.get(current.repo)?.Base : current.base || '')))
+    b.classList.toggle('active', match)
+  }
+}
+const folders = new Map<string, () => Promise<void>>()
+let navigation = 0
+function stopReveal() {
+  ++navigation
+}
+$('#tree').addEventListener('wheel', stopReveal)
+$('#tree').addEventListener('pointerdown', stopReveal)
+async function revealTree() {
+  const id = ++navigation
+  if (side !== 'files' || !current.path) return
+  const parts = current.path.split('/')
+  parts.pop()
+  let dir = ''
+  for (const part of parts) {
+    dir = dir ? dir + '/' + part : part
+    const expand = folders.get(dir)
+    if (!expand) return
+    await expand()
+    if (id !== navigation) return
+  }
+  $('#tree .active')?.scrollIntoView({ block: 'nearest' })
+}
+function selection(path: string, diff = false, line = 1, repo = current.repo): Page {
+  return { repo, path, diff, line }
+}
+function drawTree(host: HTMLElement, list: Entry[], prefix = '', depth = 0) {
+  host.replaceChildren()
+  if (!list.length) host.append(note('没有可显示的文件'))
+  for (const item of list) {
+    const p = prefix + item.Name
+    const inner = el('div')
+    let pending: Promise<void> | undefined
+    const row = action(item.Dir ? 'folder' : 'leaf', p, () => {
+      if (!item.Dir) return void load(selection(p))
+      stopReveal()
+      if (row.classList.contains('expanded')) setOpen(false)
+      else void expand()
+    })
+    function setOpen(on: boolean) {
+      row.classList.toggle('expanded', on)
+      row.setAttribute('aria-expanded', String(on))
+      row.firstElementChild!.replaceWith(icon(on ? 'down' : 'chevron'))
+      row.children[1].replaceWith(icon(on ? 'opened' : 'folder'))
+      inner.hidden = !on
+    }
+    async function expand() {
+      if (!row.classList.contains('expanded')) setOpen(true)
+      if (inner.childElementCount) return
+      pending ??= api<{ Entries: Entry[] }>('tree', { path: p })
+        .then((data) => {
+          if (row.isConnected) drawTree(inner, data.Entries, p + '/', depth + 1)
+        })
+        .catch((e) => {
+          if (row.isConnected) {
+            setOpen(false)
+            toast(String(e))
+          }
+        })
+        .finally(() => {
+          pending = undefined
+        })
+      await pending
+    }
+    if (item.Dir) folders.set(p, expand)
+    row.style.setProperty('--depth', String(depth))
+    if (item.Dir) row.append(icon('chevron'), icon('folder'))
+    else {
+      row.dataset.file = p
+      row.append(fileIcon(p))
+    }
+    row.append(el('span', 'label', item.Name))
+    host.append(row)
+    if (item.Dir) host.append(inner)
+  }
+  markTree()
+}
+let reviewRequest: AbortController | undefined,
+  wholeWorkspace = false
+const bases = new Map<string, string>()
+const comparisons = new Map<string, Review>()
+async function sidebar() {
+  stopReveal()
+  folders.clear()
+  comparisons.clear()
+  reviewRequest?.abort()
+  const run = ++sideSeq
+  const tree = $('#tree'),
+    change = side === 'changes'
+  $('#sideTitle').textContent = change ? '源代码改动' : '文件浏览'
+  for (const name of ['files', 'changes']) $('#' + name).classList.toggle('active', name === side)
+  tree.replaceChildren(note('正在读取…'))
+  try {
+    if (change) {
+      const ac = (reviewRequest = new AbortController())
+      const others = repos.filter((r) => r.Git && r.Name !== current.repo).map((r) => r.Name)
+      await drawChanges(
+        tree,
+        {
+          repo: current.repo,
+          others,
+          all: wholeWorkspace && others.length > 0,
+          bases,
+          fetch: async (repo, base, signal) => {
+            const data = await api<Review>('changes', { view: 'branch', repo, base }, signal)
+            if (!signal.aborted) comparisons.set(repo, data)
+            return data
+          },
+          targetChanged: (repo, base) => {
+            comparisons.delete(repo)
+            if (current.repo === repo && current.base !== undefined && base !== current.base) {
+              void load({ ...current, base, line: 1 })
+            }
+          },
+          selectAll: (all) => {
+            wholeWorkspace = all
+            void sidebar()
+          },
+          open: (repo, path, base) => load({ ...selection(path, true, 1, repo), base }),
+          mark: markTree,
+        },
+        ac.signal,
+      )
+      return
+    }
+    const { Entries, Branch } = await api<{ Entries: Entry[]; Branch: string }>('tree')
+    if (run !== sideSeq) return
+    drawTree(tree, Entries)
+    $('#branch').replaceChildren(icon('branch'), Branch || current.repo)
+    return Entries
+  } catch (e) {
+    if (run === sideSeq) tree.replaceChildren(note(String(e)))
+  }
+}
+function setSide(next: string) {
+  side = next
+  document.body.classList.toggle('narrow', matchMedia('(max-width:760px)').matches)
+  void sidebar().then(() => {
+    if (side === 'files') void revealTree()
+  })
+}
+function showError(msg: string) {
+  outline = []
+  drawOutline()
+  reader.show('', '', 1)
+  $('#editor .note')?.remove()
+  $('#editor').append(note(msg))
+}
+async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pick = false) {
+  cancel()
+  stopReveal()
+  if (modal.open) modal.close()
+  if (matchMedia('(max-width:760px)').matches) document.body.classList.remove('narrow')
+  const id = ++sequence
+  const initial = repos.length === 0
+  if (op === 'push') remember()
+  const previous = current
+  if (initial || op === 'refresh') {
+    try {
+      const data = await api<{ Repos: Repo[] }>('workspace')
+      if (id !== sequence) return
+      repos = data.Repos
+      if (!repos.length) throw new Error('该工作区没有可用仓库，请选择其他工作区')
+    } catch (e) {
+      if (id === sequence) pickWorkspace(String(e))
+      return
+    }
+  }
+  const repo = repos.find((r) => r.Name === page.repo) ?? repos.find((r) => r.Git) ?? repos[0]
+  document.body.classList.remove('picking')
+  $('#space span').textContent = ws
+  $('#space').title = ws
+  const invalid = !!page.repo && page.repo !== repo.Name
+  current = invalid ? selection('', false, 1, repo.Name) : { ...page, repo: repo.Name }
+  const switched = initial || current.repo !== previous.repo || op === 'refresh'
+  $('#repo span').textContent = repo.Name
+  $('#repo').title = repo.Name
+  $('#origin').textContent = repo.Git ? 'Git 仓库' : '本地目录'
+  $('#scope').replaceChildren(el('span', 'badge', '工作区'), el('span', '', ws))
+  const changes = current.diff || (side === 'changes' && op === 'refresh')
+  const newTarget =
+    current.base !== undefined &&
+    current.base !== (bases.get(repo.Name) || '') &&
+    current.base !== comparisons.get(repo.Name)?.Base
+  if (newTarget) bases.set(repo.Name, current.base || '')
+  if (changes) {
+    if (switched) {
+      $('#branch').replaceChildren(icon('branch'), repo.Name)
+      void api<{ Branch: string }>('tree')
+        .then(({ Branch }) => {
+          if (current.repo === repo.Name) $('#branch').replaceChildren(icon('branch'), Branch || repo.Name)
+        })
+        .catch(() => {})
+    }
+    if (side !== 'changes' || newTarget || op === 'refresh' || (switched && !wholeWorkspace)) {
+      side = 'changes'
+      void sidebar()
+    }
+  } else if (switched || side !== 'files') {
+    side = 'files'
+    $('#branch').replaceChildren()
+    const list = await sidebar()
+    if (id !== sequence) return
+    if (pick && !current.path && !invalid && list) {
+      const paths = list.filter((f) => !f.Dir).map((f) => f.Name)
+      current.path =
+        ['handler.go', 'main.go', 'README.md', 'go.mod'].find((f) => paths.includes(f)) || paths[0] || ''
+    }
+  }
+  if (op === 'push') {
+    historyEnd = (history.state?.n || 0) + 1
+    history.pushState({ n: historyEnd }, '', url(current))
+  } else history.replaceState({ n: history.state?.n || 0 }, '', url(current))
+  controls()
+  const { path, diff, line } = current
+  tabs = tabs.map((t) => (same(t, previous) ? previous : t))
+  if (path && !tabs.some((t) => same(t, current))) tabs.push(current)
+  markTree()
+  void revealTree()
+  renderTabs()
+  const crumbs = $('#crumb')
+  crumbs.replaceChildren()
+  for (const part of [repo.Name, ...path.split('/').filter(Boolean)]) {
+    if (crumbs.childNodes.length) crumbs.append(icon('chevron'))
+    crumbs.append(el('span', '', part))
+  }
+  if (diff)
+    crumbs.append(
+      el('span', 'badge', current.base !== undefined ? '对比 ' + (current.base || '默认分支') : '本地改动'),
+    )
+  crumbs.title = repo.Name + '/' + path
+  crumbs.scrollLeft = crumbs.scrollWidth
+  document.title = (path ? short(path) + ' · ' : '') + repo.Name + ' · Code Reader'
+  const ext = diff ? 'diff' : suffix(path)
+  $('#language').textContent = ext === 'go' ? 'Go' : ext.toUpperCase()
+  button('#definition').disabled = ext !== 'go'
+  button('#refs').disabled = diff || !path
+  if (!path) {
+    showError(invalid ? '此仓库已移除，请重新选择仓库' : '选择左侧文件或按 Ctrl K 搜索')
+    return
+  }
+  $('#editor .note')?.remove()
+  try {
+    const comparison = comparisons.get(current.repo)
+    const revision = comparison?.MergeBase ? comparison.MergeBase + ':' + comparison.Head : ''
+    const doc = diff
+      ? {
+          Source: await api<string>(
+            'diff',
+            current.base !== undefined ? { view: 'branch', base: current.base, path, revision } : { path },
+          ),
+          Outline: [],
+        }
+      : await api<{ Source: string; Outline: Sym[] }>('file', { path })
+    if (id !== sequence) return
+    outline = diff
+      ? doc.Source.split('\n').flatMap((text, index) => {
+          const m = text.match(/^@@ -\d+(?:,\d+)? \+(\d+)/)
+          return m ? [{ Name: '第 ' + m[1] + ' 行', Kind: 'diff', Receiver: '', Line: index + 1 }] : []
+        })
+      : doc.Outline
+    drawOutline()
+    reader.show(doc.Source, ext, line)
+  } catch (e) {
+    if (id === sequence) showError(String(e))
+  }
+}
+
+type Mode = 'space' | 'repo' | 'file' | 'text' | 'symbol' | 'ref' | 'definition' | 'keys'
+const titles: Record<Mode, string> = {
+  space: '搜索工作区',
+  repo: '切换仓库',
+  file: '文件',
+  text: '全文',
+  symbol: 'Go 符号',
+  definition: '候选定义',
+  ref: '同名引用',
+  keys: '键盘快捷键',
+}
+const modal = document.querySelector('dialog')!,
+  input = modal.querySelector('input')!,
+  options = $('#options'),
+  matches = $('#matches')
+let mode: Mode = 'text',
+  selected = 0,
+  all = false,
+  generated = false,
+  regex = false,
+  exact = false,
+  request: AbortController | undefined,
+  delay = 0
+let cursor = { line: 1, col: 0 }
+function cancel() {
+  request?.abort()
+  clearTimeout(delay)
+}
+function choose(i: number) {
+  const nodes = matches.querySelectorAll('button')
+  if (!nodes.length) return
+  nodes[selected]?.classList.remove('selected')
+  selected = (i + nodes.length) % nodes.length
+  nodes[selected].classList.add('selected')
+  nodes[selected].scrollIntoView({ block: 'nearest' })
+}
+function picking() {
+  return document.body.classList.contains('picking')
+}
+function pickWorkspace(error = '') {
+  document.body.classList.add('picking')
+  document.title = '选择工作区 · Code Reader'
+  $('#pickerHead p').textContent = error || '浏览、搜索、跳转和改动对比都限定在所选工作区内。'
+  popup('space')
+}
+let spaces: { Name: string; Path: string }[] | undefined
+function popup(next: Mode, q = '') {
+  if (next === 'space') spaces = undefined
+  if (picking() && next !== 'space') return
+  mode = next
+  input.value = q
+  input.hidden = mode === 'keys'
+  input.placeholder = ['space', 'repo'].includes(mode) ? titles[mode] + '…' : '搜索' + titles[mode] + '…'
+  if (!modal.open) picking() ? modal.show() : modal.showModal()
+  input.focus()
+  arrange()
+  run()
+}
+function arrange() {
+  options.replaceChildren()
+  if (mode === 'space' || mode === 'repo' || mode === 'keys') {
+    options.append(el('b', '', mode === 'space' ? '可用工作区' : titles[mode]))
+    return
+  }
+  const tabs: Mode[] = ['text', 'file', 'symbol']
+  if (!tabs.includes(mode)) tabs.unshift(mode)
+  for (const m of tabs)
+    options.append(
+      action('mode' + (m === mode ? ' on' : ''), titles[m], () => popup(m, input.value), titles[m]),
+    )
+  options.append(el('div', 'spacer'))
+  function toggle(name: string, title: string, on: boolean, fn: () => void) {
+    options.append(
+      action(
+        'toggle' + (on ? ' on' : ''),
+        title,
+        () => {
+          fn()
+          arrange()
+          run()
+          input.focus()
+        },
+        name,
+      ),
+    )
+  }
+  if (mode === 'text') {
+    toggle('Aa', '区分大小写', exact, () => (exact = !exact))
+    toggle('.*', '正则表达式', regex, () => (regex = !regex))
+  }
+  toggle('生成代码', '包含 Kitex 等生成文件', generated, () => (generated = !generated))
+  if (mode !== 'definition') toggle(all ? '全部仓库' : '当前仓库', '切换检索范围', all, () => (all = !all))
+}
+function lookup(kind: 'definition' | 'ref') {
+  const word = reader.word()
+  if (!word) {
+    toast('请先点击代码中的标识符')
+    return
+  }
+  if (kind === 'definition' && button('#definition').disabled) {
+    toast('仅支持 Go 定义跳转')
+    return
+  }
+  cursor = word
+  popup(kind, word.name)
+}
+function row(title: string, desc: string, mark: Node, fn: () => void, tail = '') {
+  const c = el('div', 'matchtext')
+  const label = el('div', 'primary', title)
+  const term = input.value
+  const at = term ? title.toLowerCase().indexOf(term.toLowerCase()) : -1
+  if (at >= 0)
+    label.replaceChildren(
+      title.slice(0, at),
+      el('mark', '', title.slice(at, at + term.length)),
+      title.slice(at + term.length),
+    )
+  c.append(label)
+  if (desc) c.append(el('div', 'secondary', desc))
+  const b = action(
+    'result',
+    title + '\n' + desc,
+    () => {
+      modal.close()
+      fn()
+    },
+    mark,
+    c,
+  )
+  if (tail) b.append(el('small', '', tail))
+  matches.append(b)
+}
+async function run() {
+  cancel()
+  selected = 0
+  const q = input.value.trim(),
+    summary = $('#summary')
+  matches.replaceChildren()
+  summary.textContent = '↑ ↓ 选择　 Enter 打开'
+  if (mode === 'keys') {
+    const bindings = [
+      ['全局搜索', 'Ctrl K'],
+      ['查找文件', 'Ctrl P'],
+      ['当前文件内查找', 'Ctrl F'],
+      ['跳转到行', 'Ctrl G'],
+      ['跳转到 Go 定义', 'F12 / Ctrl 单击'],
+      ['查找同名引用', 'Shift F12'],
+      ['折叠侧边栏', 'Ctrl B'],
+      ['后退 / 前进', 'Alt ← / →'],
+    ]
+    for (const [a, b] of bindings) {
+      const r = el('div', 'key', a)
+      r.append(el('kbd', '', b))
+      matches.append(r)
+    }
+    summary.textContent = 'macOS 可使用 ⌘ 代替 Ctrl'
+    return
+  }
+  if (mode === 'space') {
+    const ac = (request = new AbortController())
+    try {
+      if (!spaces) {
+        const data = await api<{ Spaces: { Name: string; Path: string }[] }>(
+          'workspace',
+          { ws: '', repo: '' },
+          ac.signal,
+        )
+        if (ac.signal.aborted) return
+        spaces = data.Spaces
+      }
+      for (const space of spaces) {
+        const name = space.Name
+        if (!name.toLowerCase().includes(q.toLowerCase())) continue
+        row(
+          name,
+          space.Path === name || space.Path === '.' ? '' : space.Path,
+          icon(name === ws ? 'check' : 'layers'),
+          () => {
+            location.assign('?' + new URLSearchParams({ ws: name }))
+          },
+          name === ws ? '当前' : '',
+        )
+      }
+      if (!spaces.length) matches.append(note('未发现可用工作区，请检查启动目录'))
+    } catch (e) {
+      if (!ac.signal.aborted) matches.append(note(String(e)))
+      return
+    }
+  } else if (mode === 'repo') {
+    for (const r of repos) {
+      if (r.Name.toLowerCase().includes(q.toLowerCase()))
+        row(
+          r.Name,
+          '',
+          icon(r.Name === current.repo ? 'check' : 'repo'),
+          () => load(selection('', false, 1, r.Name), 'push', true),
+          r.Git ? 'Git' : '目录',
+        )
+    }
+  } else {
+    if (!q) {
+      matches.append(note('输入关键词查找' + titles[mode] + '，或选择已打开的文件'))
+      for (const t of tabs) row(short(t.path), t.repo + '/' + t.path, fileIcon(t.path), () => load(t))
+      choose(0)
+      return
+    }
+    const id = sequence,
+      ac = (request = new AbortController())
+    const start = performance.now()
+    matches.append(note('正在检索…'))
+    try {
+      const res = await api<{ Items: Hit[]; Limited: boolean }>(
+        'search',
+        {
+          mode,
+          q,
+          path: current.path,
+          line: String(cursor.line),
+          col: String(cursor.col),
+          all: all ? '1' : '0',
+          generated: generated ? '1' : '0',
+          regex: regex ? '1' : '0',
+          exact: exact ? '1' : '0',
+        },
+        ac.signal,
+      )
+      if (ac.signal.aborted || id !== sequence) return
+      matches.replaceChildren()
+      summary.textContent = `${res.Items.length}${res.Limited ? '+（已截断）' : ''} 项  ·  ${Math.round(performance.now() - start)} ms   ${mode === 'ref' ? '· 文本匹配，包含声明' : ''}`
+      for (const h of res.Items) {
+        const to = () => load(selection(h.Path, false, h.Line || 1, h.Repo))
+        if (mode === 'definition' && res.Items.length === 1 && !res.Limited) {
+          modal.close()
+          to()
+          return
+        }
+        const name = h.Name ? (h.Receiver ? h.Receiver + '.' : '') + h.Name : h.Text || short(h.Path)
+        row(
+          name,
+          h.Repo + '/' + h.Path,
+          h.Name ? icon('func') : fileIcon(h.Path),
+          to,
+          h.Line ? 'L' + h.Line : '',
+        )
+      }
+      if (!res.Items.length)
+        matches.append(
+          note(
+            mode === 'definition'
+              ? '未找到 Go 定义，可切换到全文搜索或包含生成代码'
+              : '没有匹配结果，试试切换检索范围',
+          ),
+        )
+    } catch (e) {
+      if (!ac.signal.aborted) matches.replaceChildren(note(String(e)))
+    }
+  }
+  if (!matches.childElementCount) matches.append(note('没有匹配项'))
+  choose(0)
+}
+input.oninput = () => {
+  cancel()
+  matches.replaceChildren()
+  delay = window.setTimeout(run, 140)
+}
+input.onkeydown = (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    choose(selected + (e.key === 'ArrowDown' ? 1 : -1))
+  }
+  if (e.key === 'Enter' && !e.isComposing) {
+    e.preventDefault()
+    matches.querySelectorAll('button')[selected]?.click()
+  }
+}
+modal.onclose = cancel
+modal.onclick = (e) => {
+  if (!picking() && e.target === modal) modal.close()
+}
+$('#dismiss').onclick = () => modal.close()
+$('#space').onclick = () => popup('space')
+$('#repo').onclick = () => popup('repo')
+$('#keys').onclick = () => popup('keys')
+$('#find').onclick = $('#search').onclick = () => popup('text')
+$('#changes').onclick = () => setSide('changes')
+$('#files').onclick = () => setSide('files')
+$('#back').onclick = () => history.back()
+$('#next').onclick = () => history.forward()
+$('#definition').onclick = () => lookup('definition')
+$('#refs').onclick = () => lookup('ref')
+$('#refresh').onclick = () => load(current, 'refresh')
+$('#copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(url(current))
+    toast('已复制当前行链接')
+  } catch {
+    remember()
+    toast('已更新地址栏，请复制链接')
+  }
+}
+function theme(dark: boolean) {
+  document.body.classList.toggle('dark', dark)
+  $('#theme').replaceChildren(icon(dark ? 'sun' : 'moon'))
+  localStorage.setItem('readerTheme', dark ? 'dark' : 'light')
+}
+theme(localStorage.getItem('readerTheme') === 'dark')
+$('#theme').onclick = () => theme(!document.body.classList.contains('dark'))
+$('#collapse').onclick = () => document.body.classList.toggle('narrow')
+$('#outlineToggle').onclick = () => document.body.classList.toggle('flip')
+const grip = $('#resize')
+grip.onpointerdown = (e) => grip.setPointerCapture(e.pointerId)
+grip.onpointermove = (e) => {
+  if (grip.hasPointerCapture(e.pointerId))
+    document.body.style.setProperty(
+      '--side',
+      Math.min(innerWidth * 0.5, Math.max(188, e.clientX - 48)) + 'px',
+    )
+}
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (picking()) return
+    const mod = e.ctrlKey || e.metaKey,
+      k = e.key.toLowerCase()
+    if (mod && (k === 'k' || k === 'p')) {
+      e.preventDefault()
+      popup(k === 'k' ? 'text' : 'file')
+    } else if (!modal.open) {
+      if (e.altKey && (k === 'arrowleft' || k === 'arrowright')) {
+        e.preventDefault()
+        button(k === 'arrowleft' ? '#back' : '#next').click()
+        return
+      }
+      if (e.key === 'F12') {
+        e.preventDefault()
+        lookup(e.shiftKey ? 'ref' : 'definition')
+      }
+      if (mod && k === 'b') {
+        e.preventDefault()
+        button('#collapse').click()
+      }
+      if (mod && (k === 'f' || k === 'g') && !(e.target instanceof HTMLInputElement)) {
+        e.preventDefault()
+        e.stopPropagation()
+        if (k === 'g') gotoLine(reader.view)
+        else openSearchPanel(reader.view)
+      }
+    }
+  },
+  true,
+)
+function restore() {
+  const p = new URLSearchParams(location.search)
+  if (!ws) {
+    pickWorkspace()
+    return
+  }
+  const base = p.get('diff') === 'branch' ? p.get('base') || '' : undefined
+  load(
+    {
+      ...selection(
+        p.get('path') || '',
+        base !== undefined || p.get('diff') === '1',
+        Number(p.get('line')) || 1,
+        p.get('repo') || '',
+      ),
+      base,
+    },
+    'restore',
+    !p.has('path'),
+  )
+}
+window.addEventListener('keydown', (e) => document.body.classList.toggle('mod', e.ctrlKey || e.metaKey))
+window.addEventListener('keyup', (e) => document.body.classList.toggle('mod', e.ctrlKey || e.metaKey))
+window.addEventListener('blur', () => document.body.classList.remove('mod'))
+window.onpopstate = restore
+restore()

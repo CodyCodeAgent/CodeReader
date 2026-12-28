@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Code Reader</title>
+    <link rel="icon" href="./mark.svg" />
+    <link rel="stylesheet" href="./app.css" />
+    <script defer src="./app.js"></script>
+  </head>
+  <body class="picking">
+    <header>
+      <div class="brand"><img src="./mark.svg" alt="" />Code Reader</div>
+      <button id="space" class="select">
+        <i data-icon="layers"></i><span></span><i data-icon="down"></i>
+      </button>
+      <button id="find"><i data-icon="search"></i><span>搜索代码、文件或符号</span><kbd>Ctrl K</kbd></button>
+      <div class="actions">
+        <button id="keys" title="快捷键"><i data-icon="keyboard"></i></button
+        ><button id="theme" title="切换主题"></button>
+      </div>
+    </header>
+    <main>
+      <nav>
+        <button id="files" class="active" title="文件浏览"><i data-icon="files"></i></button>
+        <button id="search" title="搜索 (Ctrl K)"><i data-icon="search"></i></button>
+        <button id="changes" title="源代码改动"><i data-icon="branch"></i></button>
+        <button id="collapse" title="折叠侧边栏 (Ctrl B)"><i data-icon="left"></i></button>
+      </nav>
+      <aside>
+        <div class="caption">
+          <b id="sideTitle">文件浏览</b
+          ><button id="refresh" title="重新读取磁盘"><i data-icon="refresh"></i></button>
+        </div>
+        <button id="repo" class="select">
+          <i data-icon="repo"></i><span>选择仓库</span><i data-icon="swap"></i>
+        </button>
+        <div class="scope" id="scope"></div>
+        <div id="tree"></div>
+      </aside>
+      <div id="resize"></div>
+      <section>
+        <div class="tabs">
+          <div class="history">
+            <button id="back" title="返回 (Alt ←)"><i data-icon="back"></i></button
+            ><button id="next" title="前进 (Alt →)"><i data-icon="next"></i></button>
+          </div>
+          <div id="tabs"></div>
+          <button id="outlineToggle" title="切换文件大纲"><i data-icon="right"></i></button>
+        </div>
+        <div class="tools">
+          <div id="crumb"></div>
+          <div class="actions">
+            <button id="definition" title="跳转到定义 (F12)"><i data-icon="jump"></i>定义</button>
+            <button id="refs" title="查找同名引用 (Shift F12)"><i data-icon="refs"></i>引用</button>
+            <button id="copy" title="复制文件定位链接"><i data-icon="link"></i></button>
+          </div>
+        </div>
+        <div id="reader">
+          <div id="editor"></div>
+          <div id="outline">
+            <div class="caption">
+              <i data-icon="list"></i><span id="outlineTitle">文件大纲</span><small></small>
+            </div>
+            <div id="symbols"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <span id="branch"></span><span id="origin"></span> <span id="position"></span
+      ><span id="language"></span>
+      <span><i data-icon="lock"></i>只读</span>
+    </footer>
+    <dialog>
+      <div id="pickerHead">
+        <h1>选择工作区</h1>
+        <p>进入后，文件浏览、搜索、跳转和改动对比都限定在所选工作区内。</p>
+      </div>
+      <div id="query">
+        <i data-icon="search"></i
+        ><input autocomplete="off" spellcheck="false" aria-label="输入搜索内容" /><button
+          id="dismiss"
+          title="关闭"
+        >
+          <kbd>Esc</kbd>
+        </button>
+      </div>
+      <div id="options"></div>
+      <div id="matches"></div>
+      <div id="summary"></div>
+    </dialog>
+    <div role="status" id="message" hidden></div>
+  </body>
+</html>
