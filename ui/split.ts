@@ -24,11 +24,12 @@ export class SplitDiff {
     ext: string,
     private moved: (line: number, col: number, at: string) => void,
     scroll: () => void,
+    jump: () => void,
   ) {
     const pane = (side: Side, doc: string) => ({
       doc,
       extensions: [
-        readOnlyCode(ext),
+        readOnlyCode(ext, jump),
         EditorView.lineWrapping,
         EditorState.phrases.of({ '$ unchanged lines': '展开 $ 行未改动代码' }),
         keymap.of([...searchKeymap, ...defaultKeymap]),
@@ -84,6 +85,10 @@ export class SplitDiff {
       label.querySelector('span')!.textContent = names[i]
       label.querySelector('small')!.textContent = i ? '+' + this.index.added : '−' + this.index.removed
     })
+  }
+
+  get selectedSide() {
+    return this.side
   }
 
   get view() {

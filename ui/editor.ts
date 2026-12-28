@@ -76,7 +76,7 @@ function syntax(ext: string): Extension {
   }
 }
 
-export function readOnlyCode(ext: string): Extension {
+export function readOnlyCode(ext: string, jump: () => void): Extension {
   return [
     EditorState.readOnly.of(true),
     EditorView.editable.of(false),
@@ -88,6 +88,19 @@ export function readOnlyCode(ext: string): Extension {
     highlightSelectionMatches(),
     syntaxHighlighting(colors),
     syntax(ext),
+    EditorView.domEventHandlers({
+      mousedown: (event, v) => {
+        if ((event.ctrlKey || event.metaKey) && event.button === 0) {
+          const pos = v.posAtCoords(event)
+          if (pos != null) {
+            event.preventDefault()
+            v.dispatch({ selection: { anchor: pos } })
+            jump()
+            return true
+          }
+        }
+      },
+    }),
   ]
 }
 
@@ -118,22 +131,9 @@ export class Reader {
       EditorState.create({
         doc: text,
         extensions: [
-          readOnlyCode(ext),
+          readOnlyCode(ext, this.jump),
           foldGutter(),
           keymap.of([...searchKeymap, ...foldKeymap, ...defaultKeymap]),
-          EditorView.domEventHandlers({
-            mousedown: (event, v) => {
-              if ((event.ctrlKey || event.metaKey) && event.button === 0) {
-                const pos = v.posAtCoords(event)
-                if (pos != null) {
-                  event.preventDefault()
-                  v.dispatch({ selection: { anchor: pos } })
-                  this.jump()
-                  return true
-                }
-              }
-            },
-          }),
           EditorView.updateListener.of((u) => {
             if (u.selectionSet) this.position()
           }),
@@ -163,18 +163,18 @@ export class Reader {
     const block = v.lineBlockAtHeight(scrollTop + clientHeight / 2)
     return v.state.doc.lineAt(block.from).number
   }
-  word() {
-    const s = this.view.state,
-      sel = s.selection.main
-    const range = sel.empty ? s.wordAt(sel.head) : sel
-    if (!range) return
-    const name = s.sliceDoc(range.from, range.to)
-    if (!/^[_\p{L}][_\p{L}\p{N}]*$/u.test(name)) return
-    const line = s.doc.lineAt(range.from)
-    return {
-      name,
-      line: line.number,
-      col: new TextEncoder().encode(s.sliceDoc(line.from, range.from)).length + 1,
-    }
+}
+export function identifier(view: EditorView) {
+  const s = view.state,
+    sel = s.selection.main
+  const range = sel.empty ? s.wordAt(sel.head) : sel
+  if (!range) return
+  const name = s.sliceDoc(range.from, range.to)
+  if (!/^[_\p{L}][_\p{L}\p{N}]*$/u.test(name)) return
+  const line = s.doc.lineAt(range.from)
+  return {
+    name,
+    line: line.number,
+    col: new TextEncoder().encode(s.sliceDoc(line.from, range.from)).length + 1,
   }
 }

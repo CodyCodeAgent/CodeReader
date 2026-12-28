@@ -41,7 +41,7 @@ import {
 import { newWorkspace } from './workspaces'
 import { drawChanges, type Review } from './changes'
 import { patchIndex, sourceLine, workingLine } from './patch'
-import { Reader } from './editor'
+import { identifier, Reader } from './editor'
 import { SplitDiff, type Pair } from './split'
 import './style.css'
 
@@ -131,11 +131,13 @@ interface Sym {
   Line: number
 }
 interface Hit extends Sym {
+  Dep?: string
   Repo: string
   Path: string
   Text: string
 }
 interface Page {
+  dep?: string
   repo: string
   path: string
   diff: boolean
@@ -182,7 +184,8 @@ function moved(line: number, col: number, at?: string) {
   status.textContent = prefix + `行 ${at ? at.slice(1) : line}，列 ${col}`
   const index = outline.findLastIndex((s) => s.Line <= line)
   if (current.diff) $('#chunkNumber').textContent = `${Math.max(index + 1, 1)} / ${outline.length}`
-  const active = $('#symbols').children[index]
+  if (index >= 0 && (index < outlineStart || index >= outlineStart + pageSize)) drawOutline(index)
+  const active = index < 0 ? null : $('#symbols').children[index - outlineStart + (outlineStart ? 1 : 0)]
   if (active?.classList.contains('active')) return
   $('#symbols .active')?.classList.remove('active')
   if (active) {
@@ -194,7 +197,7 @@ const reader = new Reader($('#editor'), moved, () => lookup('definition'))
 const short = (p: string) => p.split('/').pop() || p
 const suffix = (p: string) => p.split('.').pop()?.toLowerCase() || ''
 const same = (a: Page, b: Page) =>
-  a.path === b.path && a.repo === b.repo && a.diff === b.diff && a.base === b.base
+  a.path === b.path && a.dep === b.dep && a.repo === b.repo && a.diff === b.diff && a.base === b.base
 function fileIcon(path: string) {
   const ext = suffix(path)
   if (ext === 'go') return el('span', 'go', 'Go')
@@ -213,6 +216,7 @@ function url(p: Page, context = contextParams()) {
     ...context,
     repo: p.repo,
     path: p.path,
+    ...(p.dep ? { dep: p.dep } : {}),
     line: String(p.line),
     ...(p.diff && p.at ? { at: p.at } : {}),
     ...(p.base !== undefined ? { diff: 'branch', base: p.base } : p.diff ? { diff: '1' } : {}),
@@ -268,7 +272,7 @@ function showRecent(spaces: Workspace[]) {
   const last = recents().find((r) => spaces.some((s) => s.Name === r.ws))
   if (!last || !picking() || input.value.trim()) return
   const title = short(last.path) + (last.diff ? ' · Diff' : '')
-  const desc = [last.ws, last.worktree, last.repo].filter(Boolean).join(' / ')
+  const desc = [last.ws, last.worktree, last.dep || last.repo].filter(Boolean).join(' / ')
   const link = action(
     'continue',
     last.path,
@@ -311,10 +315,11 @@ function renderTabs() {
     wrap.append(
       action(
         'open',
-        tab.repo + '/' + tab.path + (tab.base ? ' · 对比 ' + tab.base : ''),
+        (tab.dep || tab.repo) + '/' + tab.path + (tab.base ? ' · 对比 ' + tab.base : ''),
         () => load(tab),
         tab.diff ? icon('diff') : fileIcon(name),
-        name + (tab.base !== undefined ? ' · 分支' : tab.diff ? ' · 本地' : ''),
+        name +
+          (tab.dep ? ' · ' + short(tab.dep) : tab.base !== undefined ? ' · 分支' : tab.diff ? ' · 本地' : ''),
       ),
       action(
         'close',
@@ -331,13 +336,33 @@ function renderTabs() {
   }
   $('#tabs .active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
-function drawOutline() {
+// A single generated Go file can contain tens of thousands of declarations.
+// Keep the active page in the DOM, leaving the full index available for jumps.
+const pageSize = 250
+let outlineStart = 0
+function drawOutline(focus = outline.findLastIndex((s) => s.Line <= current.line)) {
+  outlineStart = Math.floor(Math.max(0, focus) / pageSize) * pageSize
   const host = $('#symbols')
   host.replaceChildren()
   $('#outlineTitle').textContent = current.diff ? '改动区块' : '文件大纲'
   $('#outline small').textContent = String(outline.length)
   if (!outline.length) host.append(note(current.diff ? '正在查看改动' : '打开 Go 文件查看大纲'))
-  for (const s of outline) {
+  function page(text: string, direction: number) {
+    host.append(
+      action(
+        'symbol',
+        text,
+        () => {
+          drawOutline(outlineStart + direction * pageSize)
+          host.scrollTop = direction > 0 ? 0 : host.scrollHeight
+        },
+        icon(direction > 0 ? 'down' : 'up'),
+        text,
+      ),
+    )
+  }
+  if (outlineStart) page('上一页', -1)
+  for (const s of outline.slice(outlineStart, outlineStart + pageSize)) {
     const kind = s.Kind === 'diff' ? 'diff' : ['func', 'method'].includes(s.Kind) ? 'func' : 'type'
     const label = (s.Receiver ? s.Receiver + '.' : '') + s.Name
     host.append(
@@ -355,6 +380,7 @@ function drawOutline() {
       ),
     )
   }
+  if (outlineStart + pageSize < outline.length) page('下一页', 1)
 }
 // Highlighting a file is independent of scrolling to it. Only explicit
 // navigation may expand ancestors or move the file browser.
@@ -362,6 +388,7 @@ function markTree() {
   const tree = $('#tree')
   for (const b of tree.querySelectorAll<HTMLElement>('[data-file]')) {
     const match =
+      !current.dep &&
       b.dataset.file === current.path &&
       (side === 'files' ||
         (current.diff &&
@@ -380,7 +407,7 @@ $('#tree').addEventListener('wheel', stopReveal)
 $('#tree').addEventListener('pointerdown', stopReveal)
 async function revealTree() {
   const id = ++navigation
-  if (side !== 'files' || !current.path) return
+  if (side !== 'files' || !current.path || current.dep) return
   const parts = current.path.split('/')
   parts.pop()
   let dir = ''
@@ -541,7 +568,9 @@ function renderDiff(doc: DiffDocument) {
   document.body.classList.toggle('comparing', dual)
   $('#versions').hidden = !dual
   if (dual && doc.Pair) {
-    split = new SplitDiff($('#editor'), doc.Source, index, doc.Pair, suffix(path), moved, scheduleSave)
+    split = new SplitDiff($('#editor'), doc.Source, index, doc.Pair, suffix(path), moved, scheduleSave, () =>
+      lookup('definition'),
+    )
     split.goto(line, at)
   } else {
     reader.show(doc.Source, 'diff', line)
@@ -683,7 +712,11 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
   renderTabs()
   const crumbs = $('#crumb')
   crumbs.replaceChildren()
-  for (const part of [repo.Name, ...path.split('/').filter(Boolean)]) {
+  for (const part of [
+    repo.Name,
+    ...(current.dep ? ['Go 依赖', current.dep] : []),
+    ...path.split('/').filter(Boolean),
+  ]) {
     if (crumbs.childNodes.length) crumbs.append(icon('chevron'))
     crumbs.append(el('span', '', part))
   }
@@ -691,17 +724,17 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
     crumbs.append(
       el('span', 'badge', current.base !== undefined ? '对比 ' + (current.base || '默认分支') : '本地改动'),
     )
-  crumbs.title = repo.Name + '/' + path
+  crumbs.title = (current.dep || repo.Name) + '/' + path
   crumbs.scrollLeft = crumbs.scrollWidth
   document.title = (path ? short(path) + ' · ' : '') + repo.Name + ' · ' + (worktree || ws) + ' · Code Reader'
   const ext = diff ? 'diff' : suffix(path)
   $('#language').textContent = ext === 'go' ? 'Go' : ext.toUpperCase()
   button('#calls').hidden = ext !== 'go'
-  button('#definition').hidden = diff
+  button('#definition').hidden = diff && suffix(path) !== 'go'
   button('#refs').hidden = diff
   button('#source').hidden = !diff
   button('#source').disabled = true
-  button('#definition').disabled = ext !== 'go'
+  button('#definition').disabled = suffix(path) !== 'go'
   button('#refs').disabled = diff || !path
   if (!path) {
     showError(invalid ? '此仓库已移除，请重新选择仓库' : '选择左侧文件或按 Ctrl K 搜索')
@@ -720,8 +753,16 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
       if (id !== sequence) return
       renderDiff(doc)
     } else {
-      const doc = await api<{ Source: string; Outline: Sym[] }>('file', { path })
+      const doc = await api<{ Source: string; Outline: Sym[]; Origin?: string }>('file', {
+        path,
+        ...(current.dep ? { dep: current.dep } : {}),
+      })
       if (id !== sequence) return
+      if (doc.Origin) {
+        $('#origin').textContent = 'Go 依赖'
+        crumbs.append(el('span', 'badge', doc.Origin))
+        crumbs.scrollLeft = crumbs.scrollWidth
+      }
       outline = doc.Outline
       drawOutline()
       reader.show(doc.Source, ext, line)
@@ -760,7 +801,7 @@ let mode: Mode = 'text',
   exact = false,
   request: AbortController | undefined,
   delay = 0
-let cursor = { line: 1, col: 0 }
+let cursor = { line: 1, col: 0, side: '' }
 function cancel() {
   request?.abort()
   clearTimeout(delay)
@@ -842,12 +883,12 @@ function arrange() {
   if (mode !== 'definition') toggle(all ? '全部仓库' : '当前仓库', '切换检索范围', all, () => (all = !all))
 }
 function lookup(kind: 'definition' | 'ref' | 'calls') {
-  if (current.diff || !current.path) return
+  if ((current.diff && kind !== 'definition') || !current.path || loaded !== current) return
   if (kind === 'calls' && suffix(current.path) !== 'go') {
     toast('调用点支持 Go 源码')
     return
   }
-  const word = reader.word()
+  const word = identifier(split?.view ?? reader.view)
   if (!word) {
     toast('请先点击代码中的标识符')
     return
@@ -856,7 +897,15 @@ function lookup(kind: 'definition' | 'ref' | 'calls') {
     toast('仅支持 Go 定义跳转')
     return
   }
-  cursor = word
+  cursor = { ...word, side: split?.selectedSide || '' }
+  if (current.diff && !split && diffDoc) {
+    // Unified patch lines have a one-byte prefix. Map the selected token
+    // back to the original line before resolving the file's imports.
+    const text = reader.view.state.doc.line(word.line).text
+    if (!/^[ +\-]/.test(text) || /^(--- |\+\+\+ )/.test(text)) return
+    const [side, line] = patchIndex(diffDoc.Source).location(word.line)
+    cursor = { side, line, col: word.col - 1 }
+  }
   popup(kind, word.name)
 }
 function row(title: string, desc: string, mark: Node, fn: () => void, tail = '') {
@@ -988,7 +1037,7 @@ async function run() {
       for (const t of pages)
         row(
           short(t.path) + (t.diff ? ' · Diff' : ''),
-          t.repo + '/' + t.path,
+          (t.dep || t.repo) + '/' + t.path,
           t.diff ? icon('diff') : fileIcon(t.path),
           () => load(t),
           'L' + (t.at?.slice(1) || t.line),
@@ -1001,7 +1050,7 @@ async function run() {
     const start = performance.now()
     matches.append(note('正在检索…'))
     try {
-      const res = await api<{ Items: Hit[]; Limited: boolean }>(
+      const res = await api<{ Items: Hit[]; Limited: boolean; Note?: string }>(
         'search',
         {
           mode,
@@ -1009,6 +1058,13 @@ async function run() {
           path: current.path,
           line: String(cursor.line),
           col: String(cursor.col),
+          ...(mode === 'definition'
+            ? {
+                dep: current.dep || '',
+                side: cursor.side,
+                ...(current.base !== undefined ? { view: 'branch', base: current.base } : {}),
+              }
+            : {}),
           all: all ? '1' : '0',
           skipTests: mode === 'calls' && skipTests ? '1' : '0',
           generated: generated ? '1' : '0',
@@ -1021,7 +1077,7 @@ async function run() {
       matches.replaceChildren()
       summary.textContent = `${res.Items.length}${res.Limited ? '+（已截断）' : ''} 项  ·  ${Math.round(performance.now() - start)} ms   ${mode === 'ref' ? '· 文本匹配，包含声明' : mode === 'calls' ? '· Go 同名调用，可能包含不同类型的方法' : ''}`
       for (const h of res.Items) {
-        const to = () => load(selection(h.Path, false, h.Line || 1, h.Repo))
+        const to = () => load({ ...selection(h.Path, false, h.Line || 1, h.Repo), dep: h.Dep })
         if (mode === 'definition' && res.Items.length === 1 && !res.Limited) {
           modal.close()
           to()
@@ -1034,7 +1090,7 @@ async function run() {
         const name = h.Name ? (h.Receiver ? h.Receiver + '.' : '') + h.Name : h.Text || short(h.Path)
         row(
           name,
-          h.Repo + '/' + h.Path,
+          (h.Dep || h.Repo) + '/' + h.Path,
           h.Name ? icon('func') : fileIcon(h.Path),
           to,
           h.Line ? 'L' + h.Line : '',
@@ -1044,7 +1100,7 @@ async function run() {
         matches.append(
           note(
             mode === 'definition'
-              ? '未找到 Go 定义，可切换到全文搜索或包含生成代码'
+              ? res.Note || '未找到 Go 定义，可切换到全文搜索或检查依赖版本'
               : '没有匹配结果，试试切换检索范围',
           ),
         )
@@ -1199,6 +1255,7 @@ function restore() {
       ),
       base,
       at: p.get('at') || undefined,
+      dep: !p.has('diff') ? p.get('dep') || undefined : undefined,
     },
     'restore',
     !p.has('path'),

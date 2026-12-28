@@ -65,7 +65,7 @@ func(s *Service) Run(){
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	return &app{c, rg, db, make(chan struct{}, 2)}, repos
+	return &app{catalog: c, rg: rg, db: db, workers: make(chan struct{}, 2)}, repos
 }
 
 func TestWorkspaceAndGuards(t *testing.T) {

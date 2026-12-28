@@ -21,6 +21,16 @@ function git(...args) {
   execFileSync('git', args, { cwd: directory })
 }
 git('init', '-q')
+const modCache = join(hub, 'modules')
+mkdirSync(join(modCache, 'example.org/tool@v1.2.0'), { recursive: true })
+writeFileSync(join(modCache, 'example.org/tool@v1.2.0', 'lib.go'), 'package tool\nfunc Read() {}\n')
+writeFileSync(join(directory, 'go.mod'), 'module example.org/shop\nrequire example.org/tool v1.2.0\n')
+mkdirSync(join(directory, 'kitex_gen', 'api'), { recursive: true })
+writeFileSync(join(directory, 'kitex_gen', 'api', 'messages.go'), 'package api\ntype Reply struct{}\n')
+writeFileSync(
+  join(directory, 'jump.go'),
+  'package shop\nimport client "example.org/tool"\nfunc call() { client.Read() }\n',
+)
 mkdirSync(join(directory, 'bulk'))
 mkdirSync(join(directory, 'more'))
 writeFileSync(join(directory, 'more', 'hello.go'), 'package more\n')
@@ -42,6 +52,10 @@ git(
 )
 git('update-ref', 'refs/remotes/origin/stable', 'HEAD')
 git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/stable')
+writeFileSync(
+  join(directory, 'jump.go'),
+  'package shop\nimport client "example.org/shop/kitex_gen/api"\nvar reply client.Reply\n',
+)
 config[30] = 'export const setting30 = 999'
 config[120] = 'export const setting120 = 777'
 config[123] = 'export const setting123 = 555'
@@ -70,7 +84,12 @@ writeFileSync(join(sibling, 'new.go'), 'package web\n\nfunc WebOnly() {}\n')
 mkdirSync(join(projects, 'examples', 'site'), { recursive: true })
 writeFileSync(join(projects, 'examples', 'site', 'main.go'), 'package sample\nfunc Independent() {}')
 const server = spawn('./code-reader', ['-root', projects, '-layout', 'manual', '-port', '0'], {
-  env: { ...process.env, XDG_CONFIG_HOME: join(hub, 'config'), XDG_CACHE_HOME: join(hub, 'cache') },
+  env: {
+    ...process.env,
+    GOMODCACHE: modCache,
+    XDG_CONFIG_HOME: join(hub, 'config'),
+    XDG_CACHE_HOME: join(hub, 'cache'),
+  },
 })
 let browser
 try {
@@ -118,6 +137,9 @@ try {
     const { checkNavigation } = await import('./navigation.mjs')
     await checkNavigation(page)
     console.log('OK navigation')
+    const { checkJumps } = await import('./jumps.mjs')
+    await checkJumps(page)
+    console.log('OK generated and dependency navigation')
   }
   assert.deepEqual(errors, [])
 } finally {

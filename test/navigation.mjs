@@ -114,7 +114,7 @@ export async function checkNavigation(page) {
   await page.locator('#tree .change[data-file="new.go"]').click()
   await page.locator('#editor .cm-line').filter({ hasText: '+func Added() {}' }).waitFor()
   assert.equal(params().get('diff'), '1')
-  assert.ok(await page.locator('#definition').isDisabled())
+  assert.ok(await page.locator('#definition').isEnabled())
   assert.ok((await page.locator('#tabs .tab').count()) > 1)
 
   await page.goBack()

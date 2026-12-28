@@ -13,6 +13,7 @@ import (
 )
 
 const maxFile = 4 << 20
+const maxGoFile = 16 << 20
 
 var (
 	badPath    = errors.New("路径不可用或文件已移除")
@@ -118,8 +119,15 @@ func (r repo) read(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxFile+1))
-	if err != nil || len(b) > maxFile || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+	limit := maxFile
+	if strings.HasSuffix(path, ".go") {
+		limit = maxGoFile
+	}
+	b, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if len(b) > limit && limit == maxGoFile {
+		return nil, errors.New("Go 源码超过 16 MiB 限制")
+	}
+	if err != nil || len(b) > limit || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
 		return nil, badFile
 	}
 	return b, nil

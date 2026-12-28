@@ -135,6 +135,11 @@ func callHint(src []byte, name string, line, col int) hint {
 		alias := path.Base(pkg)
 		if imp.Name != nil {
 			alias = imp.Name.Name
+		} else if strings.HasPrefix(alias, "v") {
+			// Major-version suffixes usually keep the previous package name.
+			if n, err := strconv.Atoi(alias[1:]); err == nil && n >= 2 {
+				imports[path.Base(path.Dir(pkg))] = pkg
+			}
 		}
 		imports[alias] = pkg
 	}

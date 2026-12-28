@@ -16,15 +16,18 @@ import (
 
 type hit struct {
 	Repo, Path, Text string
+	Dep              string `json:",omitempty"`
 	symbol
 	rank int
 }
 type results struct {
 	Items   []hit
 	Limited bool
+	Note    string `json:",omitempty"`
 }
 type search struct {
-	Mode, Q, Path                      string
+	Mode, Q, Path, Dep, Side, Base     string
+	Branch                             bool
 	Current                            repo
 	Repos                              []repo
 	Line, Col                          int
@@ -74,8 +77,17 @@ func (a *app) find(ctx context.Context, s search) (results, error) {
 	symbols := s.Mode == "symbol" || s.Mode == "definition" || s.Mode == "calls"
 	var target hint
 	var packageDir string
+	var dep string
+	limit := maxFile
+	if s.Generated {
+		limit = maxGoFile
+	}
 	if s.Mode == "definition" {
-		src, err := s.Current.read(s.Path)
+		current, _, err := a.fileRepo(s.Current, s.Dep, s.Path)
+		if err != nil {
+			return res, err
+		}
+		src, err := current.definitionSource(ctx, s)
 		if err != nil {
 			return res, err
 		}
@@ -83,15 +95,35 @@ func (a *app) find(ctx context.Context, s search) (results, error) {
 		if target.pkg != "" {
 			r, dir, ok := importedPackage(s.Repos, target.pkg)
 			if !ok {
-				return res, nil
+				r, _, err = a.dependency(s.Current, target.pkg)
+				if err != nil {
+					if err == missingDep {
+						res.Note = err.Error()
+						return res, nil
+					}
+					return res, err
+				}
+				dep = target.pkg
+				current = r
 			}
 			s.Repos = []repo{r}
 			packageDir = dir
 		} else {
-			s.Repos = []repo{s.Current}
+			s.Repos = []repo{current}
+			dep = s.Dep
+		}
+		if dep != "" {
+			s.Current = current
+		}
+		if target.pkg == "" && dep == "" && (strings.Contains("/"+s.Path, "/kitex_gen/") || strings.HasSuffix(s.Path, ".pb.go") || strings.HasSuffix(s.Path, "_gen.go")) {
+			packageDir = filepath.Dir(s.Path)
+		}
+		if target.pkg != "" || dep != "" || packageDir != "" {
+			s.Generated = true
+			limit = maxGoFile
 		}
 	}
-	args := []string{"--no-config", "--no-ignore-parent", "--no-ignore-global", "--threads", "4", "--max-filesize", strconv.Itoa(maxFile)}
+	args := []string{"--no-config", "--no-ignore-parent", "--no-ignore-global", "--threads", "4", "--max-filesize", strconv.Itoa(limit)}
 	if symbols {
 		args = append(args, "-g", "*.go")
 	} else {
@@ -131,8 +163,8 @@ func (a *app) find(ctx context.Context, s search) (results, error) {
 		}
 		args = append(args, "-e", s.Q)
 	}
-	if target.pkg != "" {
-		args = append(args, "--max-depth", "1")
+	if target.pkg != "" || dep != "" || packageDir != "" {
+		args = append(args, "--max-depth", "1", "--no-ignore")
 	}
 	args = append(args, "--")
 	roots := map[string]repo{}
@@ -156,7 +188,7 @@ func (a *app) find(ctx context.Context, s search) (results, error) {
 		return res, errors.New("无法启动 ripgrep")
 	}
 	scanner := bufio.NewScanner(pipe)
-	scanner.Buffer(make([]byte, 65536), maxFile*3)
+	scanner.Buffer(make([]byte, 65536), limit*3)
 	if symbols || s.Mode == "file" {
 		scanner.Split(splitZero)
 	}
@@ -201,7 +233,7 @@ func (a *app) find(ctx context.Context, s search) (results, error) {
 		if !validSourcePath(path) {
 			continue
 		}
-		h := hit{Repo: r.Name, Path: path, Text: strings.TrimSpace(text), symbol: symbol{Line: line}}
+		h := hit{Repo: r.Name, Dep: dep, Path: path, Text: strings.TrimSpace(text), symbol: symbol{Line: line}}
 		if r.Name == s.Current.Name {
 			h.rank += 2
 		}
@@ -237,7 +269,7 @@ func (a *app) find(ctx context.Context, s search) (results, error) {
 				if strings.EqualFold(sym.Name, s.Q) {
 					cand.rank += 5
 				}
-				if target.receiver != "" && sym.Receiver != target.receiver {
+				if (target.receiver != "" || target.pkg != "") && sym.Receiver != target.receiver {
 					continue
 				}
 				dir := filepath.Dir(path)
@@ -294,4 +326,30 @@ func splitZero(b []byte, eof bool) (int, []byte, error) {
 		return len(b), nil, nil
 	}
 	return 0, nil, nil
+}
+
+// Resolve the selector against the imports in the clicked revision. Only
+// server-resolved commits may be used to read a historical file.
+func (r repo) definitionSource(ctx context.Context, s search) ([]byte, error) {
+	if s.Side == "" {
+		return r.read(s.Path)
+	}
+	if s.Dep != "" || (s.Side != "a" && s.Side != "b") || !validSourcePath(s.Path) || !strings.HasSuffix(s.Path, ".go") {
+		return nil, badPath
+	}
+	ref := "HEAD"
+	if s.Branch {
+		rev, err := r.comparison(ctx, s.Base)
+		if err != nil {
+			return nil, err
+		}
+		ref = rev.Head
+		if s.Side == "a" {
+			ref = rev.MergeBase
+		}
+	} else if s.Side == "b" {
+		return r.read(s.Path)
+	}
+	src, err := r.git(ctx, "cat-file", "blob", ref+":"+s.Path)
+	return []byte(src), err
 }

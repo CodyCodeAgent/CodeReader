@@ -25,6 +25,7 @@ import (
 var assets embed.FS
 
 type app struct {
+	goSources
 	catalog
 	rg      string
 	db      *sql.DB
@@ -51,7 +52,7 @@ func main() {
 	if _, err := fs.Stat(assets, "public/app.js"); err != nil {
 		log.Fatal("请先通过 make build 打包前端")
 	}
-	a := &app{catalog: c, rg: rg, workers: make(chan struct{}, 4)}
+	a := &app{catalog: c, goSources: localGoSources(), rg: rg, workers: make(chan struct{}, 4)}
 	if cache, err := os.UserCacheDir(); err == nil {
 		base := filepath.Join(cache, "code-reader")
 		if os.MkdirAll(base, 0700) == nil {
@@ -188,17 +189,25 @@ func (a *app) request(ctx context.Context, r *http.Request) (any, error) {
 		}
 		return map[string]any{"Entries": items, "Branch": strings.TrimSpace(branch)}, nil
 	case "file":
-		b, err := current.read(path)
+		r, origin, err := a.fileRepo(current, q.Get("dep"), path)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"Source": string(b), "Outline": a.outline(path, b)}, nil
+		b, err := r.read(path)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"Source": string(b), "Outline": a.outline(path, b), "Origin": origin}, nil
 	case "search":
 		line, _ := strconv.Atoi(q.Get("line"))
 		col, _ := strconv.Atoi(q.Get("col"))
 		mode := q.Get("mode")
-		return a.find(ctx, search{Mode: mode, Q: q.Get("q"), Path: path, Current: current, Repos: repos, Line: line, Col: col,
-			SkipTests: q.Get("skipTests") == "1", Generated: q.Get("generated") == "1", Regex: q.Get("regex") == "1", Exact: q.Get("exact") == "1"})
+		return a.find(ctx, search{
+			Mode: mode, Q: q.Get("q"), Path: path, Current: current, Repos: repos,
+			Dep: q.Get("dep"), Side: q.Get("side"), Branch: q.Get("view") == "branch", Base: q.Get("base"),
+			Line: line, Col: col, SkipTests: q.Get("skipTests") == "1", Generated: q.Get("generated") == "1",
+			Regex: q.Get("regex") == "1", Exact: q.Get("exact") == "1",
+		})
 	case "changes", "diff":
 		var patch string
 		rev := review{MergeBase: "HEAD"}
