@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { checkSplit } from './split.mjs'
 
 export async function checkNavigation(page) {
   const input = page.locator('#query input')
@@ -76,6 +77,7 @@ export async function checkNavigation(page) {
   assert.equal(await bulk.getAttribute('aria-expanded'), 'false')
 
   await page.locator('#changes').click()
+  await checkSplit(page)
   const committed = page.locator('[data-file="branch.thrift"][data-base="origin/stable"]')
   assert.equal(await committed.locator('.added').innerText(), '+2')
   await committed.click()

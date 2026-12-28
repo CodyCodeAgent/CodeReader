@@ -57,6 +57,15 @@
             <button id="calls" title="查找 Go 调用点 (Alt F12)" hidden>
               <i data-icon="calls"></i>调用点
             </button>
+            <div id="diffTools" hidden>
+              <button id="earlier" title="上一处改动 (Shift F7)"><i data-icon="up"></i></button>
+              <span id="chunkNumber"></span>
+              <button id="later" title="下一处改动 (F7)"><i data-icon="down"></i></button>
+              <div id="diffModes" role="group" aria-label="Diff 布局">
+                <button id="unified" title="单栏对比"><i data-icon="unified"></i>单栏</button>
+                <button id="split" title="左右对比"><i data-icon="split"></i>左右</button>
+              </div>
+            </div>
             <button id="source" title="在当前文件中打开对应行" hidden>
               <i data-icon="file"></i>打开源码
             </button>
@@ -65,7 +74,12 @@
           </div>
         </div>
         <div id="reader">
-          <div id="editor"></div>
+          <div id="editor">
+            <div id="versions" hidden>
+              <div><span class="label"></span><small></small></div>
+              <div><span class="label"></span><small></small></div>
+            </div>
+          </div>
           <div id="outline">
             <div class="caption">
               <i data-icon="list"></i><span id="outlineTitle">文件大纲</span><small></small>

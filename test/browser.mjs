@@ -1,6 +1,6 @@
 import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, unlinkSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
@@ -25,6 +25,9 @@ mkdirSync(join(directory, 'bulk'))
 mkdirSync(join(directory, 'more'))
 writeFileSync(join(directory, 'more', 'hello.go'), 'package more\n')
 for (let i = 0; i < 80; i++) writeFileSync(join(directory, 'bulk', 'row' + i + '.go'), 'package bulk\n')
+const config = Array.from({ length: 160 }, (_, i) => `export const setting${i} = ${i}`)
+writeFileSync(join(directory, 'config.ts'), config.join('\n'))
+writeFileSync(join(directory, 'removed.ts'), 'const obsolete = true\n')
 git('add', '.')
 git(
   '-c',
@@ -39,6 +42,12 @@ git(
 )
 git('update-ref', 'refs/remotes/origin/stable', 'HEAD')
 git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/stable')
+config[30] = 'export const setting30 = 999'
+config[120] = 'export const setting120 = 777'
+config[123] = 'export const setting123 = 555'
+config.splice(31, 0, 'export const extra = true')
+writeFileSync(join(directory, 'config.ts'), config.join('\n'))
+unlinkSync(join(directory, 'removed.ts'))
 writeFileSync(join(directory, 'branch.thrift'), 'struct Example {\n}\n')
 git('add', '.')
 git(
@@ -52,6 +61,7 @@ git(
   '-qm',
   'change',
 )
+writeFileSync(join(directory, 'config.ts'), '// draft\n' + config.join('\n'))
 writeFileSync(join(directory, 'branch.thrift'), '// local header\nstruct Example {\n}\n')
 writeFileSync(join(directory, 'new.go'), 'package shop\n\nfunc Added() {}\n')
 const sibling = join(project, 'services', 'web')

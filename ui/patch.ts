@@ -54,3 +54,61 @@ export function workingLine(localPatch: string, headLine: number) {
   }
   return Math.max(1, headLine + offset)
 }
+
+// Links, history and the outline use unified patch line numbers. A split
+// selection may also refer to a line in expanded, unchanged context.
+export type Side = 'a' | 'b'
+export function patchIndex(patch: string) {
+  const rows: { line: number; a: number; b: number; kind: string; count: number }[] = []
+  const changes: { line: number; source: number }[] = []
+  let a = 0,
+    b = 0,
+    added = 0,
+    removed = 0
+  const lines = patch.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines[i]
+    const header = hunk.exec(text)
+    if (header) {
+      a = Number(header[1])
+      b = Number(header[3])
+      continue
+    }
+    const kind = text[0]
+    if ((!a && !b) || !['+', '-', ' '].includes(kind)) continue
+    // Git combines nearby edits into the same hunk. Keep separate stops
+    // for F7 whenever at least one unchanged line separates two edits.
+    const last = rows.at(-1)
+    if (kind !== ' ' && (!last || last.kind === ' ' || last.line + last.count !== i + 1)) {
+      changes.push({ line: i + 1, source: Math.max(1, b) })
+    }
+    if (kind === '+') added++
+    if (kind === '-') removed++
+    if (!last || last.kind !== kind || last.line + last.count !== i + 1)
+      rows.push({ line: i + 1, a, b, kind, count: 1 })
+    else last.count++
+    if (kind !== '+') a++
+    if (kind !== '-') b++
+  }
+  return {
+    changes,
+    added,
+    removed,
+    location(line: number): [Side, number] {
+      // Starting from a hunk header, land on its first edit.
+      const row = rows.findLast((r) => r.line <= line)
+      const target =
+        !row || lines[line - 1]?.startsWith('@@')
+          ? (rows.find((r) => r.line >= line && r.kind !== ' ') ?? row)
+          : row
+      if (!target) return ['b', 1]
+      const side = target.kind === '-' ? 'a' : 'b'
+      return [side, target[side] + Math.min(target.count - 1, Math.max(0, line - target.line))]
+    },
+    patchLine(side: Side, n: number) {
+      const row = rows.findLast((r) => r[side] <= n && r.kind !== (side === 'a' ? '+' : '-'))
+      if (!row) return 1
+      return row.line + Math.min(n - row[side], row.count - 1)
+    },
+  }
+}

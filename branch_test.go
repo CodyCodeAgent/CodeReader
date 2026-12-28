@@ -98,6 +98,28 @@ func TestBranchReview(t *testing.T) {
 	if !strings.Contains(branch, "+committed") || strings.Contains(branch, "staged") || strings.Contains(local, "+committed") || !strings.Contains(local, "+staged\n+unstaged") {
 		t.Fatal(branch, local)
 	}
+	// The right side of a committed diff must exclude staged and unstaged
+	// edits, even when the same path appears in both groups.
+	for _, tc := range []struct{ query, before, after, target string }{
+		{"view=branch&path=a%20b.thrift", "common\n", "common\ncommitted\n", data.Base},
+		{"path=a%20b.thrift", "common\ncommitted\n", "common\ncommitted\nstaged\nunstaged\n", ""},
+		{"view=branch&path=removed.go", "old\n", "", data.Base},
+		{"view=branch&path=new.go", "", "new\n", data.Base},
+		{"path=scratch.go", "", "untracked\n", ""},
+	} {
+		var doc diffDocument
+		get("diff?split=1&"+tc.query, 200, &doc)
+		if doc.Pair == nil || doc.Pair.Before != tc.before || doc.Pair.After != tc.after || doc.Pair.Base != tc.target || !strings.Contains(doc.Source, "@@") {
+			t.Errorf("%s wrong split diff: %+v, %+v", tc.query, doc, doc.Pair)
+		}
+	}
+	get("diff?split=1&view=branch&path=new.go&revision=stale", 400, nil)
+	get("diff?split=1&path=../new.go", 400, nil)
+	var same diffDocument
+	get("diff?split=1&path=new.go", 200, &same)
+	if same.Pair != nil || same.Source != "此文件与 HEAD 一致" {
+		t.Fatal(same)
+	}
 	get(view+"&base=origin/feat/one", 200, &data)
 	if data.Warning != "" || len(data.Committed) != 0 || len(data.Local) != 2 {
 		t.Fatal(data)

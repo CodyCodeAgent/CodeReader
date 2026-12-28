@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 func (r repo) git(ctx context.Context, args ...string) (string, error) {
@@ -84,4 +85,52 @@ func (r repo) diff(ctx context.Context, path string) (string, error) {
 	text := strings.TrimSuffix(string(b), "\n")
 	header := "--- /dev/null\n+++ b/" + path + "\n@@ -0,0 +1," + strconv.Itoa(strings.Count(text, "\n")+1) + " @@\n"
 	return header + "+" + strings.ReplaceAll(text, "\n", "\n+"), nil
+}
+
+// Use the same resolved commits as the patch. A blank Head denotes the
+// worktree, which must go through the usual source and symlink checks.
+type versions struct {
+	Before, After string
+	Base          string
+}
+
+type diffDocument struct {
+	Source string
+	Pair   *versions `json:",omitempty"`
+}
+
+func (r repo) diffVersions(ctx context.Context, path, patch string, rev review) diffDocument {
+	doc := diffDocument{Source: patch}
+	header, _, ok := strings.Cut(patch, "\n@@ -")
+	if !ok || !validSourcePath(path) {
+		return doc
+	}
+	// A small patch may describe a file too large to display in full.
+	// Keep the original unified patch usable if either blob is unavailable.
+	read := func(ref string) (string, error) {
+		if ref == "" {
+			b, err := r.read(path)
+			return string(b), err
+		}
+		s, err := r.git(ctx, "cat-file", "blob", ref+":"+path)
+		if err != nil || !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
+			return "", badFile
+		}
+		return s, nil
+	}
+	header = "\n" + header + "\n"
+	pair := &versions{Base: rev.Base}
+	var err error
+	if !strings.Contains(header, "\n--- /dev/null\n") {
+		if pair.Before, err = read(rev.MergeBase); err != nil {
+			return doc
+		}
+	}
+	if !strings.Contains(header, "\n+++ /dev/null\n") {
+		if pair.After, err = read(rev.Head); err != nil {
+			return doc
+		}
+	}
+	doc.Pair = pair
+	return doc
 }

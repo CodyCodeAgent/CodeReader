@@ -128,20 +128,20 @@ func decodeChanges(raw string) ([]change, error) {
 	return out, nil
 }
 
-func (r repo) branchDiff(ctx context.Context, target, path, revision string) (string, error) {
+func (r repo) branchDiff(ctx context.Context, target, path, revision string) (string, review, error) {
 	if !validSourcePath(path) {
-		return "", badPath
+		return "", review{}, badPath
 	}
 	v, err := r.comparison(ctx, target)
 	if err != nil {
-		return "", err
+		return "", v, err
 	}
 	if revision != "" && revision != v.MergeBase+":"+v.Head {
-		return "", errors.New("分支已更新，请刷新改动列表后再查看")
+		return "", v, errors.New("分支已更新，请刷新改动列表后再查看")
 	}
 	patch, err := r.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--no-color", v.MergeBase, v.Head, "--", path)
 	if err == nil && patch == "" {
-		return "此文件没有已提交的分支改动", nil
+		return "此文件没有已提交的分支改动", v, nil
 	}
-	return patch, err
+	return patch, v, err
 }

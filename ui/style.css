@@ -1309,3 +1309,150 @@ body.picking {
     display: none;
   }
 }
+
+/* Both panes share the merge view's vertical scroll container. */
+#diffTools:not([hidden]),
+#diffModes,
+#versions > div {
+  display: flex;
+  align-items: center;
+}
+#diffTools {
+  gap: 2px;
+}
+#diffTools button {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+}
+#chunkNumber {
+  font: 11px var(--mono);
+}
+#diffModes {
+  background: var(--soft);
+  padding: 2px;
+  margin: 0 4px;
+  border-radius: 6px;
+}
+#diffModes button {
+  padding: 0 9px;
+}
+#diffModes [aria-pressed='true'] {
+  box-shadow: 0 1px 3px #0b1b3620;
+  background: var(--canvas);
+  color: var(--accent);
+  font-weight: 600;
+}
+.comparing #editor > .cm-editor {
+  display: none !important;
+}
+.comparing:not(.showChunks) #outline {
+  display: none;
+}
+.comparing.showChunks #outline {
+  display: flex;
+}
+#versions:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  height: 34px;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font: 12px var(--mono);
+}
+#versions > div {
+  padding: 0 14px;
+  gap: 10px;
+}
+#versions > div:first-child small {
+  color: var(--red);
+}
+#versions > div:last-child small {
+  color: var(--green);
+}
+#versions > div + div,
+#editor .cm-mergeViewEditor + .cm-mergeViewEditor {
+  border-left: 1px solid var(--line);
+}
+#editor .cm-mergeView {
+  height: calc(100% - 34px);
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+#editor .cm-mergeView .cm-line {
+  padding: 0 10px;
+}
+#editor .cm-mergeView .cm-line span {
+  white-space: inherit;
+}
+#editor .cm-mergeView .cm-gutters {
+  padding-left: 4px;
+}
+#editor .cm-merge-a {
+  --change: var(--red);
+}
+#editor .cm-merge-b {
+  --change: var(--green);
+}
+#editor .cm-mergeView .cm-changedLine {
+  background-color: color-mix(in srgb, var(--change) 12%, transparent);
+}
+#editor .cm-mergeView .cm-activeLine.cm-changedLine {
+  background-color: color-mix(in srgb, var(--change) 20%, transparent);
+}
+#editor .cm-mergeView .cm-changedLineGutter {
+  background: var(--change);
+}
+#editor .cm-mergeView .cm-changedText {
+  background: color-mix(in srgb, var(--change) 23%, transparent);
+  border-radius: 2px;
+}
+#editor .cm-mergeView .cm-collapsedLines {
+  text-align: center;
+  font:
+    12px/28px system-ui,
+    sans-serif;
+  color: var(--muted);
+  background: var(--soft);
+  padding: 0;
+  margin: 0;
+}
+#editor .cm-mergeView .cm-collapsedLines:hover {
+  color: var(--accent);
+  background: var(--tint);
+}
+@media (max-width: 760px) {
+  #diffTools > button svg {
+    display: block;
+  }
+  #diffModes button {
+    padding: 0 4px;
+  }
+  #versions > div {
+    padding: 0 6px;
+  }
+}
+@media (max-width: 510px) {
+  #chunkNumber {
+    display: none;
+  }
+}
+
+#editor .cm-mergeView .cm-collapsedLines:before,
+#editor .cm-mergeView .cm-collapsedLines:after {
+  content: none;
+}
+#editor .cm-mergeView.one-sided .cm-changedText {
+  background: transparent;
+}
+
+#editor .cm-mergeSpacer {
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    color-mix(in srgb, var(--line) 42%, transparent) 5px 6px
+  );
+}

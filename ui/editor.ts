@@ -76,6 +76,29 @@ function syntax(ext: string): Extension {
   }
 }
 
+export function readOnlyCode(ext: string): Extension {
+  return [
+    EditorState.readOnly.of(true),
+    EditorView.editable.of(false),
+    EditorView.contentAttributes.of({ tabindex: '0' }),
+    lineNumbers(),
+    highlightActiveLineGutter(),
+    highlightActiveLine(),
+    bracketMatching(),
+    highlightSelectionMatches(),
+    syntaxHighlighting(colors),
+    syntax(ext),
+  ]
+}
+
+export function selectLine(v: EditorView, n: number) {
+  const line = v.state.doc.line(Math.max(1, Math.min(v.state.doc.lines, n || 1)))
+  v.dispatch({
+    selection: { anchor: line.from },
+    effects: EditorView.scrollIntoView(line.from, { y: n > 1 ? 'center' : 'start' }),
+  })
+}
+
 export class Reader {
   view: EditorView
   constructor(
@@ -95,17 +118,8 @@ export class Reader {
       EditorState.create({
         doc: text,
         extensions: [
-          EditorState.readOnly.of(true),
-          EditorView.editable.of(false),
-          EditorView.contentAttributes.of({ tabindex: '0' }),
-          lineNumbers(),
+          readOnlyCode(ext),
           foldGutter(),
-          highlightActiveLineGutter(),
-          highlightActiveLine(),
-          bracketMatching(),
-          highlightSelectionMatches(),
-          syntaxHighlighting(colors),
-          syntax(ext),
           keymap.of([...searchKeymap, ...foldKeymap, ...defaultKeymap]),
           EditorView.domEventHandlers({
             mousedown: (event, v) => {
@@ -131,12 +145,7 @@ export class Reader {
     this.goto(line)
   }
   goto(n: number) {
-    const v = this.view,
-      line = v.state.doc.line(Math.max(1, Math.min(v.state.doc.lines, n || 1)))
-    v.dispatch({
-      selection: { anchor: line.from },
-      effects: EditorView.scrollIntoView(line.from, { y: n > 1 ? 'center' : 'start' }),
-    })
+    selectLine(this.view, n)
     this.position()
   }
   position() {

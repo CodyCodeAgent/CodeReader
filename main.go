@@ -200,20 +200,26 @@ func (a *app) request(ctx context.Context, r *http.Request) (any, error) {
 		return a.find(ctx, search{Mode: mode, Q: q.Get("q"), Path: path, Current: current, Repos: repos, Line: line, Col: col,
 			SkipTests: q.Get("skipTests") == "1", Generated: q.Get("generated") == "1", Regex: q.Get("regex") == "1", Exact: q.Get("exact") == "1"})
 	case "changes", "diff":
+		var patch string
+		rev := review{MergeBase: "HEAD"}
 		switch q.Get("view") {
 		case "branch":
 			if action == "changes" {
 				return current.review(ctx, q.Get("base"))
 			}
-			return current.branchDiff(ctx, q.Get("base"), path, q.Get("revision"))
+			patch, rev, err = current.branchDiff(ctx, q.Get("base"), path, q.Get("revision"))
 		case "":
 			if action == "changes" {
 				return current.changes(ctx)
 			}
-			return current.diff(ctx, path)
+			patch, err = current.diff(ctx, path)
 		default:
 			return nil, errors.New("未知的比较范围")
 		}
+		if err != nil || q.Get("split") != "1" {
+			return patch, err
+		}
+		return current.diffVersions(ctx, path, patch, rev), nil
 	}
 	return nil, errors.New("未知操作")
 }

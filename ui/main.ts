@@ -5,6 +5,9 @@ import {
   Workflow,
   History,
   ChevronDown,
+  ChevronUp,
+  Columns2,
+  Rows2,
   ChevronsUpDown,
   Search,
   Keyboard,
@@ -37,8 +40,9 @@ import {
 } from 'lucide'
 import { newWorkspace } from './workspaces'
 import { drawChanges, type Review } from './changes'
-import { sourceLine, workingLine } from './patch'
+import { patchIndex, sourceLine, workingLine } from './patch'
 import { Reader } from './editor'
+import { SplitDiff, type Pair } from './split'
 import './style.css'
 
 const icons = {
@@ -46,6 +50,9 @@ const icons = {
   recent: History,
   calls: Workflow,
   down: ChevronDown,
+  up: ChevronUp,
+  split: Columns2,
+  unified: Rows2,
   swap: ChevronsUpDown,
   search: Search,
   keyboard: Keyboard,
@@ -133,6 +140,7 @@ interface Page {
   path: string
   diff: boolean
   base?: string
+  at?: string
   line: number
 }
 type Params = Record<string, string>
@@ -159,23 +167,30 @@ let side = 'files',
   sideSeq = 0,
   historyEnd = history.state?.n || 0
 const status = $('#position')
-const reader = new Reader(
-  $('#editor'),
-  (line, col) => {
-    current.line = line
-    scheduleSave()
-    status.textContent = `行 ${line}，列 ${col}`
-    const index = outline.findLastIndex((s) => s.Line <= line)
-    const active = $('#symbols').children[index]
-    if (active?.classList.contains('active')) return
-    $('#symbols .active')?.classList.remove('active')
-    if (active) {
-      active.classList.add('active')
-      active.scrollIntoView({ block: 'nearest' })
-    }
-  },
-  () => lookup('definition'),
-)
+let split: SplitDiff | undefined
+type DiffDocument = { Source: string; Pair?: Pair }
+let diffDoc: DiffDocument | undefined
+const layoutKey = 'code-reader.diffLayout'
+const wantsSplit = () =>
+  localStorage.getItem(layoutKey) === 'split' ||
+  (!localStorage.getItem(layoutKey) && matchMedia('(min-width: 1000px)').matches)
+function moved(line: number, col: number, at?: string) {
+  current.line = line
+  current.at = at
+  scheduleSave()
+  const prefix = at ? (at[0] === 'a' ? '左 · ' : '右 · ') : ''
+  status.textContent = prefix + `行 ${at ? at.slice(1) : line}，列 ${col}`
+  const index = outline.findLastIndex((s) => s.Line <= line)
+  if (current.diff) $('#chunkNumber').textContent = `${Math.max(index + 1, 1)} / ${outline.length}`
+  const active = $('#symbols').children[index]
+  if (active?.classList.contains('active')) return
+  $('#symbols .active')?.classList.remove('active')
+  if (active) {
+    active.classList.add('active')
+    active.scrollIntoView({ block: 'nearest' })
+  }
+}
+const reader = new Reader($('#editor'), moved, () => lookup('definition'))
 const short = (p: string) => p.split('/').pop() || p
 const suffix = (p: string) => p.split('.').pop()?.toLowerCase() || ''
 const same = (a: Page, b: Page) =>
@@ -199,6 +214,7 @@ function url(p: Page, context = contextParams()) {
     repo: p.repo,
     path: p.path,
     line: String(p.line),
+    ...(p.diff && p.at ? { at: p.at } : {}),
     ...(p.base !== undefined ? { diff: 'branch', base: p.base } : p.diff ? { diff: '1' } : {}),
   }).toString()
   return u.href
@@ -232,7 +248,8 @@ function recents(): Recent[] {
 function saveReading() {
   clearTimeout(saveTimer)
   if (!loaded || loaded !== current || !current.path) return
-  const entry = { ...current, ws, worktree, line: reader.readingLine(current.line) }
+  const position = split?.readingPosition() ?? { line: reader.readingLine(current.line) }
+  const entry = { ...current, ws, worktree, ...position }
   const keep = recents().filter((r) => r.ws !== ws || r.worktree !== worktree || !same(entry, r))
   try {
     localStorage.setItem(recentKey, JSON.stringify([entry, ...keep.slice(0, 19)]))
@@ -258,7 +275,7 @@ function showRecent(spaces: Workspace[]) {
     () => location.assign(url(last, { ws: last.ws, worktree: last.worktree })),
     icon('recent'),
     el('span', 'label', title),
-    el('small', '', 'L' + last.line),
+    el('small', '', 'L' + (last.at?.slice(1) || last.line)),
   )
   link.append(el('span', 'label', desc))
   const clear = action(
@@ -328,12 +345,13 @@ function drawOutline() {
         'symbol ' + kind,
         label + ' · ' + s.Line,
         () => {
-          reader.goto(s.Line)
+          if (split) split.goto(s.Line)
+          else reader.goto(s.Line)
           remember()
         },
         icon(kind),
         el('span', '', s.Name),
-        el('small', '', String(s.Line)),
+        el('small', '', kind === 'diff' ? '' : String(s.Line)),
       ),
     )
   }
@@ -463,7 +481,7 @@ async function sidebar() {
           targetChanged: (repo, base) => {
             comparisons.delete(repo)
             if (current.repo === repo && current.base !== undefined && base !== current.base) {
-              void load({ ...current, base, line: 1 })
+              void load({ ...current, base, line: 1, at: undefined })
             }
           },
           selectAll: (all) => {
@@ -493,7 +511,70 @@ function setSide(next: string) {
     if (side === 'files') void revealTree()
   })
 }
+function resetDiff() {
+  split?.destroy()
+  split = undefined
+  diffDoc = undefined
+  document.body.classList.remove('comparing', 'showChunks')
+  $('#versions').hidden = $('#diffTools').hidden = true
+}
+
+function renderDiff(doc: DiffDocument) {
+  const { line, at, path } = current
+  resetDiff()
+  diffDoc = doc
+  const index = patchIndex(doc.Source)
+  outline = index.changes.map(({ line, source }) => ({
+    Name: '第 ' + source + ' 行',
+    Kind: 'diff',
+    Receiver: '',
+    Line: line,
+  }))
+  drawOutline()
+  const dual = wantsSplit() && !!doc.Pair
+  const deleted = /^(\+\+\+ \/dev\/null|deleted file mode )/m.test(doc.Source)
+  $('#diffTools').hidden = !outline.length
+  button('#source').disabled = !outline.length || deleted
+  button('#earlier').disabled = button('#later').disabled = outline.length < 2
+  button('#unified').setAttribute('aria-pressed', String(!dual))
+  button('#split').setAttribute('aria-pressed', String(dual))
+  document.body.classList.toggle('comparing', dual)
+  $('#versions').hidden = !dual
+  if (dual && doc.Pair) {
+    split = new SplitDiff($('#editor'), doc.Source, index, doc.Pair, suffix(path), moved, scheduleSave)
+    split.goto(line, at)
+  } else {
+    reader.show(doc.Source, 'diff', line)
+    if (wantsSplit() && outline.length) toast('完整文件不可用，已切换到单栏补丁')
+  }
+}
+
+function setLayout(layout: 'split' | 'unified') {
+  if (!diffDoc || current !== loaded) return
+  localStorage.setItem(layoutKey, layout)
+  if (layout === 'split' && !diffDoc.Pair) {
+    void load(current, 'restore')
+  } else if ((layout === 'split') !== !!split) {
+    renderDiff(diffDoc)
+    remember()
+  }
+}
+
+function stepChunk(by: number) {
+  if (!diffDoc || !outline.length) return
+  const index = Math.max(
+    0,
+    outline.findLastIndex((s) => s.Line <= current.line),
+  )
+  const target = (index + by + outline.length) % outline.length
+  const line = outline[target].Line
+  if (split) split.goto(line)
+  else reader.goto(line)
+  remember()
+}
+
 function showError(msg: string) {
+  resetDiff()
   outline = []
   drawOutline()
   reader.show('', '', 1)
@@ -507,6 +588,7 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
   if (matchMedia('(max-width:760px)').matches) document.body.classList.remove('narrow')
   saveReading()
   loaded = undefined
+  resetDiff()
   const id = ++sequence
   const initial = repos.length === 0
   if (op === 'push') remember()
@@ -629,29 +711,23 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
   try {
     const comparison = comparisons.get(current.repo)
     const revision = comparison?.MergeBase ? comparison.MergeBase + ':' + comparison.Head : ''
-    const doc = diff
-      ? {
-          Source: await api<string>(
-            'diff',
-            current.base !== undefined ? { view: 'branch', base: current.base, path, revision } : { path },
-          ),
-          Outline: [],
-        }
-      : await api<{ Source: string; Outline: Sym[] }>('file', { path })
-    if (id !== sequence) return
-    outline = diff
-      ? doc.Source.split('\n').flatMap((text, index) => {
-          const m = text.match(/^@@ -\d+(?:,\d+)? \+(\d+)/)
-          return m ? [{ Name: '第 ' + m[1] + ' 行', Kind: 'diff', Receiver: '', Line: index + 1 }] : []
-        })
-      : doc.Outline
-    drawOutline()
-    reader.show(doc.Source, ext, line)
+    if (diff) {
+      const params: Params = { path }
+      if (current.base !== undefined) Object.assign(params, { view: 'branch', base: current.base, revision })
+      const doc = wantsSplit()
+        ? await api<DiffDocument>('diff', { ...params, split: '1' })
+        : { Source: await api<string>('diff', params) }
+      if (id !== sequence) return
+      renderDiff(doc)
+    } else {
+      const doc = await api<{ Source: string; Outline: Sym[] }>('file', { path })
+      if (id !== sequence) return
+      outline = doc.Outline
+      drawOutline()
+      reader.show(doc.Source, ext, line)
+    }
     loaded = current
     saveReading()
-    if (diff)
-      button('#source').disabled =
-        !outline.length || /^(\+\+\+ \/dev\/null|deleted file mode )/m.test(doc.Source)
   } catch (e) {
     if (id === sequence) showError(String(e))
   }
@@ -825,6 +901,7 @@ async function run() {
       ['跳转到 Go 定义', 'F12 / Ctrl 单击'],
       ['查找同名引用', 'Shift F12'],
       ['Go 调用点', 'Alt F12'],
+      ['上一处 / 下一处改动', 'Shift F7 / F7'],
       ['折叠侧边栏', 'Ctrl B'],
       ['后退 / 前进', 'Alt ← / →'],
     ]
@@ -914,7 +991,7 @@ async function run() {
           t.repo + '/' + t.path,
           t.diff ? icon('diff') : fileIcon(t.path),
           () => load(t),
-          'L' + t.line,
+          'L' + (t.at?.slice(1) || t.line),
         )
       choose(0)
       return
@@ -1013,10 +1090,15 @@ $('#next').onclick = () => history.forward()
 $('#definition').onclick = () => lookup('definition')
 $('#refs').onclick = () => lookup('ref')
 $('#calls').onclick = () => lookup('calls')
+$('#split').onclick = () => setLayout('split')
+$('#unified').onclick = () => setLayout('unified')
+$('#earlier').onclick = () => stepChunk(-1)
+$('#later').onclick = () => stepChunk(1)
 $('#source').onclick = async () => {
+  if (!diffDoc || current !== loaded) return
   const id = sequence
   const page = current
-  let line = sourceLine(reader.view.state.doc.toString(), page.line)
+  let line = split?.sourceLine() ?? sourceLine(diffDoc.Source, page.line)
   if (page.base !== undefined) {
     try {
       const edits = await api<string>('diff', { path: page.path })
@@ -1051,7 +1133,7 @@ function theme(dark: boolean) {
 theme(localStorage.getItem('readerTheme') === 'dark')
 $('#theme').onclick = () => theme(!document.body.classList.contains('dark'))
 $('#collapse').onclick = () => document.body.classList.toggle('narrow')
-$('#outlineToggle').onclick = () => document.body.classList.toggle('flip')
+$('#outlineToggle').onclick = () => document.body.classList.toggle(split ? 'showChunks' : 'flip')
 const grip = $('#resize')
 grip.onpointerdown = (e) => grip.setPointerCapture(e.pointerId)
 grip.onpointermove = (e) => {
@@ -1076,6 +1158,10 @@ document.addEventListener(
         button(k === 'arrowleft' ? '#back' : '#next').click()
         return
       }
+      if (e.key === 'F7' && diffDoc) {
+        e.preventDefault()
+        stepChunk(e.shiftKey ? -1 : 1)
+      }
       if (e.key === 'F12') {
         e.preventDefault()
         lookup(e.altKey ? 'calls' : e.shiftKey ? 'ref' : 'definition')
@@ -1087,8 +1173,10 @@ document.addEventListener(
       if (mod && (k === 'f' || k === 'g') && !(e.target instanceof HTMLInputElement)) {
         e.preventDefault()
         e.stopPropagation()
-        if (k === 'g') gotoLine(reader.view)
-        else openSearchPanel(reader.view)
+        split?.expand()
+        const view = split?.view ?? reader.view
+        if (k === 'g') gotoLine(view)
+        else openSearchPanel(view)
       }
     }
   },
@@ -1110,6 +1198,7 @@ function restore() {
         p.get('repo') || '',
       ),
       base,
+      at: p.get('at') || undefined,
     },
     'restore',
     !p.has('path'),
