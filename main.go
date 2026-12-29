@@ -7,11 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -36,7 +34,14 @@ func main() {
 	root := flag.String("root", ".", "代码根目录")
 	layout := flag.String("layout", "auto", "目录布局 auto / manual / project / folders / services")
 	port := flag.Int("port", 8787, "本机监听端口")
+	lanIP := flag.String("lan-ip", "", "额外监听的内网 IPv4 地址，须配置同机登录服务")
+	authPort := flag.Int("auth-port", 0, "同机登录服务的端口")
+	authCookie := flag.String("auth-cookie", "", "登录服务的会话 Cookie 名称")
 	flag.Parse()
+	lan, err := lanAccess(*lanIP, *authPort, *authCookie)
+	if err != nil {
+		log.Fatal(err)
+	}
 	c, err := newCatalog(*root, *layout)
 	if err != nil {
 		log.Fatal(err)
@@ -62,17 +67,17 @@ func main() {
 			}
 		}
 	}
-	addr := fmt.Sprintf("127.0.0.1:%d", *port)
-	srv := http.Server{Addr: addr, Handler: a.handler(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: time.Minute}
-	ln, err := net.Listen("tcp4", addr)
-	if err != nil {
-		log.Fatal(err)
+	if *port < 0 || *port > 65535 {
+		log.Fatal("端口超出范围")
 	}
-	log.Printf("Code Reader   http://%s", ln.Addr())
-	log.Fatal(srv.Serve(ln))
+	log.Fatal(a.serve(uint16(*port), lan))
 }
 
 func (a *app) handler() http.Handler {
+	return a.readerHandler(access{})
+}
+
+func (a *app) readerHandler(rule access) http.Handler {
 	files, _ := fs.Sub(assets, "public")
 	web := http.FileServer(http.FS(files))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,12 +85,8 @@ func (a *app) handler() http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
-		host, _, err := net.SplitHostPort(r.Host)
-		if err != nil {
-			host = r.Host
-		}
-		if host != "localhost" && host != "127.0.0.1" && host != "::1" {
-			http.Error(w, "请通过本机或 SSH 转发访问", 403)
+		if !rule.allowed(r) {
+			http.Error(w, "当前来源或访问地址未获允许，请使用 SSH 端口转发访问。", http.StatusForbidden)
 			return
 		}
 		create := r.Method == "POST" && r.URL.Path == "/api/workspace"
@@ -115,6 +116,9 @@ func (a *app) handler() http.Handler {
 			defer func() { <-a.workers }()
 		case <-ctx.Done():
 			http.Error(w, "服务繁忙", 503)
+			return
+		}
+		if rule.address.IsValid() && !rule.authorize(w, r.WithContext(ctx)) {
 			return
 		}
 		data, err := a.request(ctx, r)

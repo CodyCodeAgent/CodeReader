@@ -1,3 +1,4 @@
+import { readerRequest } from './request'
 import { createElement, Folder, ChevronRight } from 'lucide'
 
 interface Listing {
@@ -67,7 +68,7 @@ export function newWorkspace(openWorkspace: (name: string) => void) {
     message()
     update()
     try {
-      const response = await fetch('./api/directories?' + new URLSearchParams({ path: rel }), {
+      const response = await readerRequest('./api/directories?' + new URLSearchParams({ path: rel }), {
         headers,
         signal: ac.signal,
       })
@@ -119,7 +120,7 @@ export function newWorkspace(openWorkspace: (name: string) => void) {
     saving = true
     update()
     try {
-      const response = await fetch('./api/workspace', {
+      const response = await readerRequest('./api/workspace', {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ Name: name.value.trim(), Path: current }),

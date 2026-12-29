@@ -1,3 +1,4 @@
+import { readerRequest } from './request'
 import { gotoLine, openSearchPanel } from '@codemirror/search'
 import {
   createElement,
@@ -206,7 +207,7 @@ function fileIcon(path: string) {
 }
 async function api<T>(route: string, data: Params = {}, signal?: AbortSignal): Promise<T> {
   const params = new URLSearchParams({ ...contextParams(), repo: current.repo, ...data })
-  const r = await fetch('./api/' + route + '?' + params, { headers: { 'X-Reader': '1' }, signal })
+  const r = await readerRequest('./api/' + route + '?' + params, { headers: { 'X-Reader': '1' }, signal })
   if (!r.ok) throw new Error((await r.text()).trim())
   return r.json()
 }
@@ -818,6 +819,7 @@ function picking() {
   return document.body.classList.contains('picking')
 }
 function pickWorkspace(error = '') {
+  if (document.body.classList.contains('needs-login')) return
   document.body.classList.add('picking')
   document.title = '选择工作区 · Code Reader'
   $('#pickerHead p').textContent = error || '浏览、搜索、跳转和改动对比都限定在所选工作区内。'
@@ -1202,7 +1204,12 @@ grip.onpointermove = (e) => {
 document.addEventListener(
   'keydown',
   (e) => {
-    if (picking() || document.querySelector('#createWorkspace[open]')) return
+    if (
+      picking() ||
+      document.body.classList.contains('needs-login') ||
+      document.querySelector('#createWorkspace[open]')
+    )
+      return
     const mod = e.ctrlKey || e.metaKey,
       k = e.key.toLowerCase()
     if (mod && (k === 'k' || k === 'p')) {

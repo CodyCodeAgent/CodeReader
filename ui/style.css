@@ -1456,3 +1456,53 @@ body.picking {
     color-mix(in srgb, var(--line) 42%, transparent) 5px 6px
   );
 }
+
+#signIn {
+  display: none;
+}
+body.needs-login > :not(#signIn) {
+  display: none !important;
+}
+body.needs-login {
+  display: grid;
+  grid-template-rows: 1fr;
+  place-items: center;
+  background: var(--panel);
+}
+body.needs-login #signIn {
+  display: block;
+  margin: 16px;
+  width: min(420px, 92vw);
+  padding: 34px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 14px 40px #0c234110;
+  background: var(--canvas);
+}
+#signIn h1 {
+  font-size: 22px;
+  margin: 20px 0 6px;
+}
+#signIn p {
+  color: var(--muted);
+  margin: 0 0 20px;
+  line-height: 1.8;
+}
+#signIn a,
+#signIn button {
+  display: block;
+  text-decoration: none;
+  text-align: center;
+  padding: 10px 0;
+  width: 100%;
+  border-radius: 7px;
+  font-weight: 600;
+}
+#signIn a {
+  background: var(--accent);
+  color: var(--canvas);
+}
+#signIn button {
+  color: var(--muted);
+  margin-top: 6px;
+}

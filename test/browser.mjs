@@ -141,6 +141,27 @@ try {
     await checkJumps(page)
     console.log('OK generated and dependency navigation')
   }
+  // A session can expire while a modal is open. The login actions must
+  // remain clickable and reconnecting must preserve the requested line.
+  const deepLink = url + '/?ws=My+project&repo=shop&path=handler.go&line=3'
+  await page.goto(deepLink)
+  const line = page.locator('.cm-activeLine').filter({ hasText: 'func Start' })
+  await line.waitFor()
+  const loginRequired = (route) =>
+    route.fulfill({
+      status: 401,
+      headers: { 'X-Reader-Login-Port': '3030' },
+    })
+  await page.route('**/api/workspace*', loginRequired)
+  await page.locator('#space').click()
+  const login = page.locator('#workbenchLogin')
+  await login.waitFor()
+  assert.equal(await login.getAttribute('href'), 'http://127.0.0.1:3030/')
+  await page.unroute('**/api/workspace*', loginRequired)
+  await page.locator('#retryLogin').click()
+  await line.waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('line'), '3')
+  console.log('OK login and resume')
   assert.deepEqual(errors, [])
 } finally {
   server.kill()
