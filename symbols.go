@@ -17,6 +17,7 @@ import (
 type symbol struct {
 	Name, Kind, Receiver string
 	Line                 int
+	Column               int `json:",omitempty"`
 }
 
 // A cache miss only costs parsing one file. Neither source nor absolute paths
@@ -30,8 +31,12 @@ func (a *app) outline(name string, src []byte) []symbol {
 	if a.db != nil {
 		var data []byte
 		if a.db.QueryRow("select symbols from outlines where digest=?", hash[:]).Scan(&data) == nil && json.Unmarshal(data, &list) == nil {
-			return list
+			// Upgrade older cached outlines on demand as files are opened.
+			if len(list) == 0 || list[0].Column > 0 {
+				return list
+			}
 		}
+		list = []symbol{}
 	}
 	f := token.NewFileSet()
 	file, _ := parser.ParseFile(f, "", src, parser.SkipObjectResolution)
@@ -40,7 +45,8 @@ func (a *app) outline(name string, src []byte) []symbol {
 	}
 	add := func(id *ast.Ident, kind, recv string) {
 		if id != nil && id.Name != "_" {
-			list = append(list, symbol{id.Name, kind, recv, f.PositionFor(id.Pos(), false).Line})
+			pos := f.PositionFor(id.Pos(), false)
+			list = append(list, symbol{id.Name, kind, recv, pos.Line, pos.Column})
 		}
 	}
 	for _, d := range file.Decls {
@@ -79,7 +85,7 @@ func (a *app) outline(name string, src []byte) []symbol {
 	}
 	if a.db != nil {
 		data, _ := json.Marshal(list)
-		a.db.Exec("insert or ignore into outlines values (?,?)", hash[:], data)
+		a.db.Exec("insert or replace into outlines values (?,?)", hash[:], data)
 	}
 	return list
 }

@@ -73,7 +73,7 @@ func TestBranchReview(t *testing.T) {
 			Path, Status   string
 			Added, Removed int
 		}
-		Local []hit
+		Local []localChange
 	}
 	const view = "changes?view=branch"
 	get(view, 200, &data)
@@ -91,6 +91,12 @@ func TestBranchReview(t *testing.T) {
 	get(view, 200, &data)
 	if len(data.Committed) != 3 || len(data.Local) != 2 {
 		t.Fatal(data)
+	}
+	want := map[string]int{"a b.thrift": 2, "scratch.go": 1}
+	for _, f := range data.Local {
+		if want[f.Path] == 0 || f.Stats == nil || f.Stats.Added != want[f.Path] || f.Stats.Removed != 0 || f.Stats.Binary {
+			t.Fatalf("unexpected local stats for %q: %+v", f.Path, f.Stats)
+		}
 	}
 	var branch, local string
 	get("diff?view=branch&base=origin/release/next&path=a%20b.thrift", 200, &branch)
@@ -144,11 +150,14 @@ func TestBranchWithoutTarget(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	put(t, filepath.Join(dir, "new.go"), "package demo\n")
+	put(t, filepath.Join(dir, "new.go"), "package demo")
 	r := repo{Name: "shop", dir: dir}
 	data, err := r.review(context.Background(), "")
 	if err != nil || len(data.Local) != 1 || data.Warning == "" || len(data.Committed) != 0 {
 		t.Fatal(data, err)
+	}
+	if stats := data.Local[0].Stats; stats == nil || stats.Added != 1 {
+		t.Fatalf("missing unterminated line in new file: %+v", stats)
 	}
 	if patch, err := r.diff(context.Background(), "new.go"); err != nil || !strings.Contains(patch, "+package demo") {
 		t.Fatal(patch, err)

@@ -33,6 +33,8 @@ import {
   LockKeyhole,
   FolderClosed,
   FolderOpen,
+  FoldVertical,
+  UnfoldVertical,
   FileText,
   ChevronRight,
   X,
@@ -81,6 +83,8 @@ const icons = {
   lock: LockKeyhole,
   folder: FolderClosed,
   opened: FolderOpen,
+  collapseAll: FoldVertical,
+  expandAll: UnfoldVertical,
   file: FileText,
   chevron: ChevronRight,
   x: X,
@@ -138,6 +142,7 @@ interface Entry {
   Dir: boolean
 }
 interface Sym {
+  Column?: number
   Name: string
   Receiver: string
   Kind: string
@@ -456,7 +461,19 @@ $('#tree').addEventListener('wheel', stopReveal)
 $('#tree').addEventListener('pointerdown', stopReveal)
 async function revealTree() {
   const id = ++navigation
-  if (side !== 'files' || !current.path || current.dep) return
+  if (side === 'changes') {
+    const active = $('#tree .change.active')
+    if (!active) return
+    for (
+      let parent = active.closest('details');
+      parent;
+      parent = parent.parentElement?.closest('details') ?? null
+    )
+      parent.open = true
+    active.scrollIntoView({ block: 'nearest' })
+    return
+  }
+  if (!current.path || current.dep) return
   const parts = current.path.split('/')
   parts.pop()
   let dir = ''
@@ -536,6 +553,7 @@ async function sidebar() {
   const tree = $('#tree'),
     change = side === 'changes'
   $('#sideTitle').textContent = change ? '源代码改动' : '文件浏览'
+  $('#changeActions').hidden = !change
   for (const name of ['files', 'changes']) $('#' + name).classList.toggle('active', name === side)
   tree.replaceChildren(note('正在读取…'))
   try {
@@ -565,7 +583,11 @@ async function sidebar() {
             void sidebar()
           },
           open: (repo, path, base) => load({ ...selection(path, true, 1, repo), base }),
-          mark: markTree,
+          mark: (repo, reveal) => {
+            if (repo !== current.repo) return
+            markTree()
+            if (reveal) void revealTree()
+          },
         },
         ac.signal,
       )
@@ -883,6 +905,7 @@ let mode: Mode = 'text',
 let cursor = { line: 1, col: 0, side: '' }
 function cancel() {
   request?.abort()
+  $('#definition').removeAttribute('aria-busy')
   clearTimeout(delay)
 }
 function choose(i: number) {
@@ -919,9 +942,12 @@ function popup(next: Mode, q = '') {
   input.placeholder = ['space', 'worktree', 'repo'].includes(mode)
     ? titles[mode] + '…'
     : '搜索' + titles[mode] + '…'
-  if (!modal.open) picking() ? modal.show() : modal.showModal()
-  input.focus()
   arrange()
+  // A direct definition lookup only needs the dialog for choices or errors.
+  if (next !== 'definition' || modal.open) {
+    if (!modal.open) picking() ? modal.show() : modal.showModal()
+    input.focus()
+  }
   run()
 }
 function arrange() {
@@ -977,6 +1003,21 @@ function lookup(kind: 'definition' | 'ref' | 'calls') {
     toast('仅支持 Go 定义跳转')
     return
   }
+  // Asking for a function's definition while already on its declaration
+  // should show callers, even if there is only one (or no) call site.
+  if (
+    kind === 'definition' &&
+    !current.diff &&
+    outline.some(
+      (s) =>
+        s.Line === word.line &&
+        s.Column === word.col &&
+        s.Name === word.name &&
+        (s.Kind === 'func' || s.Kind === 'method'),
+    )
+  ) {
+    kind = 'calls'
+  }
   cursor = { ...word, side: split?.selectedSide || '' }
   if (current.diff && !split && diffDoc) {
     // Unified patch lines have a one-byte prefix. Map the selected token
@@ -1029,7 +1070,7 @@ async function run() {
       ['跳转到行', 'Ctrl G'],
       ['跳转到 Go 定义', 'F12 / Ctrl 单击'],
       ['查找同名引用', 'Shift F12'],
-      ['Go 调用点', 'Alt F12'],
+      ['Go 调用点', 'Alt F12 / 在函数声明上按 F12'],
       ['上一处 / 下一处改动', 'Shift F7 / F7'],
       ['折叠侧边栏', 'Ctrl B'],
       ['后退', backKeys],
@@ -1129,6 +1170,8 @@ async function run() {
     const id = sequence,
       ac = (request = new AbortController())
     const start = performance.now()
+    const direct = mode === 'definition' && !modal.open
+    if (direct) $('#definition').setAttribute('aria-busy', 'true')
     matches.append(note('正在检索…'))
     try {
       const res = await api<{ Items: Hit[]; Limited: boolean; Note?: string }>(
@@ -1159,8 +1202,14 @@ async function run() {
       summary.textContent = `${res.Items.length}${res.Limited ? '+（已截断）' : ''} 项  ·  ${Math.round(performance.now() - start)} ms   ${mode === 'ref' ? '· 文本匹配，包含声明' : mode === 'calls' ? '· Go 同名调用，可能包含不同类型的方法' : ''}`
       for (const h of res.Items) {
         const to = () => load({ ...selection(h.Path, false, h.Line || 1, h.Repo), dep: h.Dep })
-        if (mode === 'definition' && res.Items.length === 1 && !res.Limited) {
-          modal.close()
+        const here =
+          !current.diff &&
+          h.Repo === current.repo &&
+          h.Path === current.path &&
+          h.Dep === current.dep &&
+          h.Line === cursor.line &&
+          h.Column === cursor.col
+        if (direct && res.Items.length === 1 && !res.Limited && !here) {
           to()
           return
         }
@@ -1186,7 +1235,14 @@ async function run() {
           ),
         )
     } catch (e) {
-      if (!ac.signal.aborted) matches.replaceChildren(note(String(e)))
+      if (ac.signal.aborted) return
+      matches.replaceChildren(note(String(e)))
+    } finally {
+      if (direct && ac === request) $('#definition').removeAttribute('aria-busy')
+    }
+    if (direct && !modal.open && !document.body.classList.contains('needs-login')) {
+      modal.showModal()
+      input.focus()
     }
   }
   if (!matches.childElementCount) matches.append(note('没有匹配项'))
@@ -1284,6 +1340,13 @@ grip.onpointermove = (e) => {
       Math.min(innerWidth * 0.5, Math.max(188, e.clientX - 48)) + 'px',
     )
 }
+document.addEventListener(
+  'pointerdown',
+  () => {
+    if ($('#definition').hasAttribute('aria-busy')) cancel()
+  },
+  true,
+)
 function historyShortcut(e: KeyboardEvent) {
   if (e.isComposing || e.shiftKey) return
   if (
@@ -1310,6 +1373,7 @@ document.addEventListener(
       document.querySelector('#createWorkspace[open], #composer[open], #commentList[open]')
     )
       return
+    if (e.key === 'Escape' && !modal.open) cancel()
     const mod = e.ctrlKey || e.metaKey,
       k = e.key.toLowerCase()
     if (mod && (k === 'k' || k === 'p')) {

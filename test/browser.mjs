@@ -37,6 +37,12 @@ writeFileSync(join(directory, 'more', 'hello.go'), 'package more\n')
 for (let i = 0; i < 80; i++) writeFileSync(join(directory, 'bulk', 'row' + i + '.go'), 'package bulk\n')
 const config = Array.from({ length: 160 }, (_, i) => `export const setting${i} = ${i}`)
 writeFileSync(join(directory, 'config.ts'), config.join('\n'))
+mkdirSync(join(directory, 'src/legacy'), { recursive: true })
+writeFileSync(join(directory, 'src/legacy/gone.go'), 'package legacy\n')
+writeFileSync(
+  join(directory, 'runner.go'),
+  'package shop\ntype Runner struct{}\nfunc (r Runner) Execute() {}\nfunc run(r Runner) { r.Execute() }\nfunc recurse() { recurse() }\n',
+)
 writeFileSync(join(directory, 'removed.ts'), 'const obsolete = true\n')
 git('add', '.')
 git(
@@ -62,6 +68,15 @@ config[123] = 'export const setting123 = 555'
 config.splice(31, 0, 'export const extra = true')
 writeFileSync(join(directory, 'config.ts'), config.join('\n'))
 unlinkSync(join(directory, 'removed.ts'))
+unlinkSync(join(directory, 'src/legacy/gone.go'))
+for (const name of ['order', 'payment']) {
+  mkdirSync(join(directory, 'src/domain', name), { recursive: true })
+  writeFileSync(join(directory, 'src/domain', name, 'item.go'), 'package ' + name + '\n')
+}
+const docs = join(directory, 'docs/specs/example')
+mkdirSync(docs, { recursive: true })
+writeFileSync(join(docs, 'PLAN.md'), 'first\nsecond\n')
+writeFileSync(join(docs, 'SPEC.md'), 'example\n')
 writeFileSync(join(directory, 'branch.thrift'), 'struct Example {\n}\n')
 git('add', '.')
 git(
@@ -78,6 +93,8 @@ git(
 writeFileSync(join(directory, 'config.ts'), '// draft\n' + config.join('\n'))
 writeFileSync(join(directory, 'branch.thrift'), '// local header\nstruct Example {\n}\n')
 writeFileSync(join(directory, 'new.go'), 'package shop\n\nfunc Added() {}\n')
+writeFileSync(join(docs, 'PLAN.md'), 'first\nnew\n')
+writeFileSync(join(docs, 'local.md'), 'local')
 const sibling = join(project, 'services', 'web')
 execFileSync('git', ['clone', '-q', directory, sibling])
 writeFileSync(join(sibling, 'new.go'), 'package web\n\nfunc WebOnly() {}\n')
@@ -168,6 +185,9 @@ try {
   const { checkComments } = await import('./comments.mjs')
   await checkComments(page, url)
   console.log('OK comments and AI query')
+  const { checkReview } = await import('./review.mjs')
+  await checkReview(page, url)
+  console.log('OK declaration callers and change folders')
   assert.deepEqual(errors, [])
 } finally {
   server.kill()

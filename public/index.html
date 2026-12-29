@@ -32,8 +32,12 @@
       </nav>
       <aside>
         <div class="caption">
-          <b id="sideTitle">文件浏览</b
-          ><button id="refresh" title="重新读取磁盘"><i data-icon="refresh"></i></button>
+          <b id="sideTitle">文件浏览</b>
+          <div id="changeActions" hidden>
+            <button id="expandChanges" title="全部展开"><i data-icon="expandAll"></i></button>
+            <button id="collapseChanges" title="全部折叠"><i data-icon="collapseAll"></i></button>
+          </div>
+          <button id="refresh" title="重新读取磁盘"><i data-icon="refresh"></i></button>
         </div>
         <button id="repo" class="select">
           <i data-icon="repo"></i><span>选择仓库</span><i data-icon="swap"></i>

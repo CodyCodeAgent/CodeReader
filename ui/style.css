@@ -455,6 +455,11 @@ section {
 .tools button svg {
   width: 15px;
 }
+#definition[aria-busy] {
+  transition: background-color 120ms 250ms;
+  background-color: var(--tint);
+  cursor: progress;
+}
 #crumb {
   gap: 6px;
   overflow: auto;
@@ -944,6 +949,11 @@ body.picking {
   }
 }
 
+#changeActions:not([hidden]) {
+  display: flex;
+  margin-left: auto;
+  gap: 1px;
+}
 .review-scope {
   display: flex;
   background: var(--soft);
@@ -1054,12 +1064,45 @@ body.picking {
 .review .notice {
   color: var(--orange);
 }
-#tree .change {
-  min-height: 32px;
+#tree .change,
+#tree .change-dir > summary {
+  min-height: 29px;
   height: auto;
+  margin-top: 0;
   text-align: left;
-  padding: 6px;
-  gap: 6px;
+  padding: 4px 5px 4px calc(7px + min(24%, var(--depth, 0) * 14px));
+  gap: 5px;
+  font-size: 12px;
+  scroll-margin-top: 40px;
+}
+#tree .change-dir > summary {
+  font-weight: 500;
+}
+#tree .change-dir > summary > svg {
+  color: #6294c7;
+  fill: #83b0de33;
+}
+#tree .change-group > summary {
+  margin: 5px 0 2px;
+}
+.change-info,
+.change-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 1px 5px;
+}
+.change-info {
+  flex: 1;
+  flex-wrap: wrap;
+}
+.change-info .label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+#tree .change {
+  padding-left: calc(23px + min(24%, var(--depth, 0) * 14px));
 }
 .change-status {
   font: 600 11px var(--mono);
@@ -1067,16 +1110,19 @@ body.picking {
   text-align: center;
   color: var(--blue);
 }
-.change-name {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
+.change[data-status='A'] .change-status,
+.change[data-status='??'] .change-status {
+  color: var(--green);
 }
-.change-name .directory {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 11px;
+.change[data-status='D'] .change-status {
+  color: var(--red);
+}
+.review .partial {
   color: var(--muted);
+}
+.review .count,
+.totals {
+  flex-shrink: 0;
 }
 .totals {
   margin-left: auto;

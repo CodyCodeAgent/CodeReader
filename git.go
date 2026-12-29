@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -53,6 +54,31 @@ func (r repo) changes(ctx context.Context) ([]hit, error) {
 		items = append(items, hit{Repo: r.Name, Path: path, Text: strings.TrimSpace(part[:2])})
 	}
 	return items, nil
+}
+
+func (r repo) newFileStats(path string, budget *int64) *lineStats {
+	f, err := r.open(path, false)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() > *budget || info.Size() > maxFile {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(f, info.Size()+1))
+	*budget -= int64(len(data))
+	if err != nil || int64(len(data)) != info.Size() {
+		return nil
+	}
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return &lineStats{Binary: true}
+	}
+	added := bytes.Count(data, []byte{'\n'})
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		added++
+	}
+	return &lineStats{Added: added}
 }
 
 func (r repo) diff(ctx context.Context, path string) (string, error) {

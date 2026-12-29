@@ -7,17 +7,26 @@ import (
 	"strings"
 )
 
-type change struct {
-	Path, Status   string
+type lineStats struct {
 	Added, Removed int
 	Binary         bool
+}
+
+type change struct {
+	Path, Status string
+	lineStats
+}
+
+type localChange struct {
+	hit
+	Stats *lineStats `json:",omitempty"`
 }
 
 type review struct {
 	Base, MergeBase, Head string
 	Warning               string
 	Committed             []change
-	Local                 []hit
+	Local                 []localChange
 }
 
 // Resolve only actual local refs. The branch's upstream generally tracks the
@@ -63,19 +72,51 @@ func (r repo) review(ctx context.Context, target string) (review, error) {
 		return review{}, err
 	}
 	v, err := r.comparison(ctx, target)
-	v.Local = local
+	v.Local = r.localStats(ctx, local, v.Head)
 	if err == nil && v.MergeBase != v.Head {
-		var raw string
-		raw, err = r.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--raw", "--numstat", "-z", v.MergeBase, v.Head, "--")
-		if err == nil {
-			v.Committed, err = decodeChanges(raw)
-		}
+		v.Committed, err = r.diffStats(ctx, v.MergeBase, v.Head)
 	}
 	// Never present a missing comparison as a clean branch or hide local edits.
 	if err != nil {
 		v.Warning = err.Error()
 	}
 	return v, nil
+}
+
+func (r repo) diffStats(ctx context.Context, revisions ...string) ([]change, error) {
+	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--raw", "--numstat", "-z"}
+	raw, err := r.git(ctx, append(append(args, revisions...), "--")...)
+	if err != nil {
+		return nil, err
+	}
+	return decodeChanges(raw)
+}
+
+// Read all tracked paths with one Git invocation. Status remains authoritative
+// when statistics cannot be computed, including for conflicted files.
+func (r repo) localStats(ctx context.Context, files []hit, head string) []localChange {
+	tracked := map[string]*lineStats{}
+	for _, file := range files {
+		if head != "" && file.Text != "??" {
+			rows, _ := r.diffStats(ctx, head)
+			for i := range rows {
+				tracked[rows[i].Path] = &rows[i].lineStats
+			}
+			break
+		}
+	}
+	// Git does not count untracked files. Bound the total I/O for a checkout
+	// containing large generated trees and leave unavailable statistics blank.
+	budget := int64(maxGoFile)
+	result := make([]localChange, 0, len(files))
+	for _, f := range files {
+		stats := tracked[f.Path]
+		if stats == nil && (f.Text == "??" || head == "" && f.Text == "A") && budget > 0 && ctx.Err() == nil {
+			stats = r.newFileStats(f.Path, &budget)
+		}
+		result = append(result, localChange{hit: f, Stats: stats})
+	}
+	return result
 }
 
 // With renames disabled Git emits one raw status/path pair per file, then

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
@@ -38,7 +39,7 @@ func TestReadAPI(t *testing.T) {
 		Outline []symbol
 	}
 	get("file?path=handler.go", 200, &doc)
-	if !strings.Contains(doc.Source, "s.w.Run()") || !slices.Contains(doc.Outline, symbol{Name: "Run", Kind: "method", Receiver: "Service", Line: 7}) {
+	if !strings.Contains(doc.Source, "s.w.Run()") || !slices.Contains(doc.Outline, symbol{Name: "Run", Kind: "method", Receiver: "Service", Line: 7, Column: 18}) {
 		t.Fatal(doc)
 	}
 	var local, all results
@@ -55,7 +56,12 @@ func TestReadAPI(t *testing.T) {
 func TestOutlineSharedByContent(t *testing.T) {
 	a, _ := fixture(t)
 	src := []byte("package p\ntype Pair[A,B any] struct{}\nfunc (p *Pair[A,B]) Read() {}\n")
-	want := []symbol{{Name: "Pair", Kind: "struct", Line: 2}, {Name: "Read", Kind: "method", Receiver: "Pair", Line: 3}}
+	// A cache created before declaration columns were recorded must be refreshed.
+	digest := sha256.Sum256(src)
+	if _, err := a.db.Exec("insert into outlines values (?, ?)", digest[:], `[{"Name":"Pair","Kind":"struct","Line":2}]`); err != nil {
+		t.Fatal(err)
+	}
+	want := []symbol{{Name: "Pair", Kind: "struct", Line: 2, Column: 6}, {Name: "Read", Kind: "method", Receiver: "Pair", Line: 3, Column: 21}}
 	for _, file := range []string{"first.go", "second.go"} {
 		if got := a.outline(file, src); !slices.Equal(got, want) {
 			t.Fatal(got)
@@ -65,7 +71,7 @@ func TestOutlineSharedByContent(t *testing.T) {
 	if err := a.db.QueryRow("select count(*) from outlines").Scan(&count); err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
-	if got := a.outline("first.go", []byte("package p\nconst Updated=1")); !slices.Equal(got, []symbol{{Name: "Updated", Kind: "const", Line: 2}}) {
+	if got := a.outline("first.go", []byte("package p\nconst Updated=1")); !slices.Equal(got, []symbol{{Name: "Updated", Kind: "const", Line: 2, Column: 7}}) {
 		t.Fatal(got)
 	}
 	if got := a.outline("first.txt", src); len(got) != 0 {
