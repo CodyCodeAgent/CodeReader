@@ -46,6 +46,10 @@ export async function checkSplit(page) {
   await page.keyboard.press('F7')
   await at('左', 121)
   assert.equal(await page.locator('#chunkNumber').innerText(), '2 / 3')
+  await page.locator('#back').click()
+  await at('左', 31)
+  await page.locator('#next').click()
+  await at('左', 121)
   // The last two edits belong to a single Git hunk.
   await page.locator('#later').click()
   await at('左', 124)

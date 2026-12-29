@@ -111,6 +111,11 @@ function toast(msg: string) {
   clearTimeout(timer)
   timer = window.setTimeout(() => ($('#message').hidden = true), 3000)
 }
+const mac = /Mac|iPhone|iPad/.test(navigator.platform)
+const backKeys = mac ? '⌘ ← / ⌘ [ / ⌥ ←' : 'Alt ←'
+const nextKeys = mac ? '⌘ → / ⌘ ] / ⌥ →' : 'Alt →'
+button('#back').title = `后退 (${backKeys})`
+button('#next').title = `前进 (${nextKeys})`
 document
   .querySelectorAll<HTMLElement>('[data-icon]')
   .forEach((i) => i.replaceWith(icon(i.dataset.icon as Icon)))
@@ -167,8 +172,15 @@ let current = empty(),
   outline: Sym[] = []
 let side = 'files',
   sequence = 0,
-  sideSeq = 0,
-  historyEnd = history.state?.n || 0
+  sideSeq = 0
+// Each workspace visit starts a separate sequence of browser entries.
+// Keep only the last index in this tab so reloading after Back retains Forward.
+const stack = history.state?.stack ?? performance.timeOrigin
+const stackKey = 'code-reader.history.' + stack
+let historyEnd = history.state?.n || 0
+try {
+  historyEnd = Math.max(historyEnd, Number(sessionStorage.getItem(stackKey)) || 0)
+} catch {}
 const status = $('#position')
 let split: SplitDiff | undefined
 type DiffDocument = { Source: string; Pair?: Pair }
@@ -250,11 +262,15 @@ function recents(): Recent[] {
     return []
   }
 }
+function readingPage() {
+  if (loaded !== current) return current
+  const position = split?.readingPosition() ?? { line: reader.readingLine(current.line) }
+  return { ...current, ...position }
+}
 function saveReading() {
   clearTimeout(saveTimer)
   if (!loaded || loaded !== current || !current.path) return
-  const position = split?.readingPosition() ?? { line: reader.readingLine(current.line) }
-  const entry = { ...current, ws, worktree, ...position }
+  const entry = { ...readingPage(), ws, worktree }
   const keep = recents().filter((r) => r.ws !== ws || r.worktree !== worktree || !same(entry, r))
   try {
     localStorage.setItem(recentKey, JSON.stringify([entry, ...keep.slice(0, 19)]))
@@ -299,13 +315,41 @@ function showRecent(spaces: Workspace[]) {
   host.append(caption, link)
   host.hidden = false
 }
-function controls() {
+function recordPosition(push: boolean) {
+  const destination = url(current)
+  const n = history.state?.n || 0
+  if (push && destination !== location.href) {
+    history.pushState({ n: n + 1, stack }, '', destination)
+    historyEnd = n + 1
+    try {
+      sessionStorage.setItem(stackKey, String(historyEnd))
+    } catch {}
+  } else if (destination !== location.href || history.state?.stack !== stack) {
+    history.replaceState({ n, stack }, '', destination)
+  }
   button('#back').disabled = !history.state?.n
   button('#next').disabled = !(history.state?.n < historyEnd)
 }
-function remember() {
-  if (current.repo) history.replaceState(history.state, '', url(current))
+function remember(page = current) {
+  if (!page.repo) return
+  const position = url(page)
+  if (position !== location.href) history.replaceState(history.state, '', position)
 }
+function jumpToLine(line: number) {
+  if (loaded !== current) return
+  remember(readingPage())
+  if (split) split.goto(line)
+  else reader.goto(line)
+  recordPosition(true)
+}
+// Record explicit clicks after CodeMirror has updated the selection. Scrolling,
+// selecting text and modifier-clicks used to follow definitions are separate.
+$('#editor').addEventListener('click', (e) => {
+  if (loaded !== current || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+  if (!(e.target instanceof Element) || !e.target.closest('.cm-line')) return
+  const view = split?.view ?? reader.view
+  if (view.state.selection.main.empty) recordPosition(true)
+})
 function renderTabs() {
   const host = $('#tabs')
   host.replaceChildren()
@@ -370,11 +414,7 @@ function drawOutline(focus = outline.findLastIndex((s) => s.Line <= current.line
       action(
         'symbol ' + kind,
         label + ' · ' + s.Line,
-        () => {
-          if (split) split.goto(s.Line)
-          else reader.goto(s.Line)
-          remember()
-        },
+        () => jumpToLine(s.Line),
         icon(kind),
         el('span', '', s.Name),
         el('small', '', kind === 'diff' ? '' : String(s.Line)),
@@ -597,10 +637,7 @@ function stepChunk(by: number) {
     outline.findLastIndex((s) => s.Line <= current.line),
   )
   const target = (index + by + outline.length) % outline.length
-  const line = outline[target].Line
-  if (split) split.goto(line)
-  else reader.goto(line)
-  remember()
+  jumpToLine(outline[target].Line)
 }
 
 function showError(msg: string) {
@@ -616,12 +653,20 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
   stopReveal()
   if (modal.open) modal.close()
   if (matchMedia('(max-width:760px)').matches) document.body.classList.remove('narrow')
+  // Revisit a position in the open document without reloading its contents
+  // or discarding expanded diff context. Layout switches pass current itself.
+  if (op === 'restore' && loaded === current && page !== current && same(page, current)) {
+    if (split) split.goto(page.line, page.at)
+    else reader.goto(page.line)
+    recordPosition(false)
+    return
+  }
+  if (op === 'push') remember(readingPage())
   saveReading()
   loaded = undefined
   resetDiff()
   const id = ++sequence
   const initial = repos.length === 0
-  if (op === 'push') remember()
   const previous = current
   if (initial || op === 'refresh') {
     try {
@@ -700,11 +745,7 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
         ['handler.go', 'main.go', 'README.md', 'go.mod'].find((f) => paths.includes(f)) || paths[0] || ''
     }
   }
-  if (op === 'push') {
-    historyEnd = (history.state?.n || 0) + 1
-    history.pushState({ n: historyEnd }, '', url(current))
-  } else history.replaceState({ n: history.state?.n || 0 }, '', url(current))
-  controls()
+  recordPosition(op === 'push')
   const { path, diff, line } = current
   tabs = tabs.map((t) => (same(t, previous) ? previous : t))
   if (path && !tabs.some((t) => same(t, current))) tabs.push(current)
@@ -954,7 +995,8 @@ async function run() {
       ['Go 调用点', 'Alt F12'],
       ['上一处 / 下一处改动', 'Shift F7 / F7'],
       ['折叠侧边栏', 'Ctrl B'],
-      ['后退 / 前进', 'Alt ← / →'],
+      ['后退', backKeys],
+      ['前进', nextKeys],
     ]
     for (const [a, b] of bindings) {
       const r = el('div', 'key', a)
@@ -1143,8 +1185,12 @@ $('#keys').onclick = () => popup('keys')
 $('#find').onclick = $('#search').onclick = () => popup('text')
 $('#changes').onclick = () => setSide('changes')
 $('#files').onclick = () => setSide('files')
-$('#back').onclick = () => history.back()
-$('#next').onclick = () => history.forward()
+function traverse(delta: -1 | 1) {
+  if (loaded === current) remember(readingPage())
+  history.go(delta)
+}
+$('#back').onclick = () => traverse(-1)
+$('#next').onclick = () => traverse(1)
 $('#definition').onclick = () => lookup('definition')
 $('#refs').onclick = () => lookup('ref')
 $('#calls').onclick = () => lookup('calls')
@@ -1201,6 +1247,23 @@ grip.onpointermove = (e) => {
       Math.min(innerWidth * 0.5, Math.max(188, e.clientX - 48)) + 'px',
     )
 }
+function historyShortcut(e: KeyboardEvent) {
+  if (e.isComposing || e.shiftKey) return
+  if (
+    e.target instanceof HTMLElement &&
+    (e.target.isContentEditable || e.target.closest('input, textarea, select'))
+  )
+    return
+  const command = mac && e.metaKey && !e.ctrlKey
+  if (e.altKey || command) {
+    if (e.key === 'ArrowLeft') return '#back'
+    if (e.key === 'ArrowRight') return '#next'
+  }
+  if (command && !e.altKey) {
+    if (e.key === '[' || e.code === 'BracketLeft') return '#back'
+    if (e.key === ']' || e.code === 'BracketRight') return '#next'
+  }
+}
 document.addEventListener(
   'keydown',
   (e) => {
@@ -1216,9 +1279,13 @@ document.addEventListener(
       e.preventDefault()
       popup(k === 'k' ? 'text' : 'file')
     } else if (!modal.open) {
-      if (e.altKey && (k === 'arrowleft' || k === 'arrowright')) {
+      const destination = historyShortcut(e)
+      if (destination) {
         e.preventDefault()
-        button(k === 'arrowleft' ? '#back' : '#next').click()
+        e.stopPropagation()
+        const control = button(destination)
+        if (control.disabled) toast(destination === '#back' ? '暂无可后退的代码位置' : '暂无可前进的代码位置')
+        else control.click()
         return
       }
       if (e.key === 'F7' && diffDoc) {

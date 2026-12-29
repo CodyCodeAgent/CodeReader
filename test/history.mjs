@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict'
+
+export async function checkHistory(page, url) {
+  // Exercise the Mac key bindings and CodeMirror keymap in CI.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'MacIntel' }))
+  await page.goto(url + '/?ws=My+project&repo=shop&path=handler.go&line=1')
+  const back = page.locator('#back')
+  const next = page.locator('#next')
+  const editor = page.locator('#editor .cm-content')
+  const start = page.locator('#symbols .symbol').filter({ hasText: 'Start' })
+  async function at(path, line, text) {
+    await page.locator('#editor .cm-activeLine').filter({ hasText: text }).waitFor()
+    const params = new URL(page.url()).searchParams
+    assert.equal(params.get('path'), path)
+    assert.equal(params.get('line'), String(line))
+  }
+  await at('handler.go', 1, 'package shop')
+  assert.ok(await back.isDisabled())
+  await start.click()
+  await at('handler.go', 3, 'func Start')
+  assert.ok(await back.isEnabled(), 'an outline jump must leave a return position')
+  await start.click()
+  await editor.focus()
+  await page.keyboard.press('Meta+ArrowLeft')
+  await at('handler.go', 1, 'package shop')
+  assert.ok(await back.isDisabled(), 'a repeated jump must not duplicate the same position')
+  await page.keyboard.press('Meta+ArrowRight')
+  await at('handler.go', 3, 'func Start')
+
+  const target = editor.locator('.cm-line').filter({ hasText: 'Target()' })
+  await target
+    .locator('span')
+    .filter({ hasText: 'Target' })
+    .first()
+    .click({ modifiers: ['Meta'] })
+  await at('worker.go', 3, 'func Target')
+  await editor.focus()
+  await page.keyboard.press('Meta+[')
+  await at('handler.go', 4, 'Target()')
+  await page.keyboard.press('Meta+]')
+  await at('worker.go', 3, 'func Target')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await at('handler.go', 4, 'Target()')
+  await page.reload()
+  await at('handler.go', 4, 'Target()')
+  assert.ok(await next.isEnabled(), 'reload must retain the forward position')
+  await next.click()
+  await at('worker.go', 3, 'func Target')
+  await back.click()
+  await at('handler.go', 4, 'Target()')
+  await start.click()
+  await at('handler.go', 3, 'func Start')
+  assert.ok(await next.isDisabled(), 'new navigation must discard the old forward path')
+  assert.match(await back.getAttribute('title'), /⌘/)
+  await page.keyboard.press('Meta+f')
+  const input = page.locator('.cm-search input[name=search]')
+  await input.fill('Start')
+  await input.press('Meta+ArrowLeft')
+  assert.ok(await input.isVisible())
+  await at('handler.go', 3, 'func Start')
+  await input.press('Escape')
+  await target.click()
+  await at('handler.go', 4, 'Target()')
+  await target.click()
+  let reads = 0
+  const count = (request) => {
+    if (new URL(request.url()).pathname === '/api/file') reads++
+  }
+  page.on('request', count)
+  await page.keyboard.press('Alt+ArrowLeft')
+  await at('handler.go', 3, 'func Start')
+  await page.keyboard.press('Alt+ArrowRight')
+  await at('handler.go', 4, 'Target()')
+  page.off('request', count)
+  assert.equal(reads, 0, 'same-file navigation should reuse the document')
+}

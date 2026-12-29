@@ -162,6 +162,9 @@ try {
   await line.waitFor()
   assert.equal(new URL(page.url()).searchParams.get('line'), '3')
   console.log('OK login and resume')
+  const { checkHistory } = await import('./history.mjs')
+  await checkHistory(page, url)
+  console.log('OK Mac shortcuts and navigation history')
   assert.deepEqual(errors, [])
 } finally {
   server.kill()
