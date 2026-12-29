@@ -83,10 +83,14 @@ func TestLANAccess(t *testing.T) {
 		}
 	}
 	check(lan, host, client, "GET", "/", "", "", 200)
-	for _, path := range []string{workspace, "/api/directories", "/api/file?path=main.go", "/api/search"} {
+	for _, path := range []string{workspace, "/api/directories", "/api/file?path=main.go", "/api/search", "/api/comments"} {
 		check(lan, host, client, "GET", path, "", "", 401)
 	}
 	check(lan, host, client, "POST", workspace, "", "http://"+host, 401)
+	for _, path := range []string{"/api/comments", "/api/comments/status"} {
+		check(lan, host, client, "POST", path, "", "http://"+host, 401)
+		check(lan, host, client, "POST", path, "valid", "http://elsewhere.invalid", 403)
+	}
 	check(lan, host, client, "POST", workspace, "valid", "http://elsewhere.invalid", 403)
 	check(lan, host, client, "GET", workspace, "expired", "", 401)
 	check(lan, host, client, "GET", workspace, "redirect", "", 503)

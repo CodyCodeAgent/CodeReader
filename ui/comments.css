@@ -1,0 +1,223 @@
+#commentsToggle {
+  padding: 0 8px;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+#addComment:enabled {
+  color: var(--accent);
+}
+#quickComment[hidden] {
+  display: none;
+}
+#quickComment {
+  position: fixed;
+  z-index: 8;
+  box-shadow: 0 4px 14px #08152c25;
+}
+#editor .cm-line.cm-commented {
+  box-shadow: inset 3px 0 var(--accent);
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 12%, transparent),
+    transparent 60%
+  );
+}
+dialog.review-dialog {
+  width: min(620px, 94vw);
+  max-height: 85dvh;
+  margin: auto;
+  overflow: auto;
+  padding: 22px 24px;
+}
+#commentList[open] {
+  width: min(720px, 94vw);
+  display: flex;
+  flex-direction: column;
+}
+.review-head,
+.review-actions,
+.review-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.review-head h2 {
+  margin: 0 auto 0 0;
+  font-size: 18px;
+}
+.review-dialog button {
+  padding: 6px 10px;
+}
+.review-head .cancel {
+  padding: 6px;
+  color: var(--muted);
+}
+.review-dialog .review-primary,
+#quickComment {
+  font-weight: 600;
+  color: var(--canvas);
+  background: var(--accent);
+  border-radius: 7px;
+  padding: 8px 12px;
+}
+.review-dialog .review-primary:hover:enabled,
+#quickComment:hover:enabled {
+  background: color-mix(in srgb, var(--accent) 90%, var(--text));
+}
+#commentLocation,
+#commentScope,
+.review-dialog .review-hint {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#commentLocation,
+#commentScope {
+  margin-top: 8px;
+}
+#commentLocation {
+  color: var(--accent);
+}
+.review-dialog pre {
+  margin: 14px 0;
+  padding: 12px 14px;
+  background: var(--panel);
+  border-left: 3px solid var(--accent);
+  border-radius: 5px;
+  font: 12px/1.65 var(--mono);
+  tab-size: 4;
+  max-height: 25dvh;
+  overflow: auto;
+}
+.review-dialog textarea {
+  background: var(--canvas);
+  color: var(--text);
+  width: 100%;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.65;
+  border-radius: 8px;
+  padding: 12px;
+  resize: vertical;
+  border: 1px solid var(--line);
+}
+.review-dialog textarea:focus {
+  outline: 2px solid var(--tint);
+  border-color: var(--accent);
+}
+.review-actions {
+  margin-top: 14px;
+}
+.review-actions .review-hint {
+  margin-right: auto;
+}
+.review-error:not(:empty) {
+  color: var(--red);
+  padding-top: 8px;
+}
+.review-filters {
+  margin-top: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  gap: 4px;
+}
+.review-filters button {
+  color: var(--muted);
+}
+.review-filters button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--tint);
+  font-weight: 600;
+}
+.review-filters label {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.review-filters input {
+  accent-color: var(--accent);
+}
+#queryText {
+  font: 12px/1.5 var(--mono);
+  min-height: 105px;
+}
+#commentItems {
+  overflow: auto;
+  min-height: 124px;
+}
+#commentItems article {
+  padding: 16px 0 12px;
+}
+#commentItems article + article {
+  border-top: 1px solid var(--line);
+}
+#commentItems .review-link {
+  color: var(--accent);
+  padding: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font: 600 12px/1.6 var(--mono);
+  text-align: left;
+}
+#commentItems .review-link:hover:enabled {
+  text-decoration: underline;
+  background: none;
+}
+#commentItems p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  margin: 9px 0;
+}
+#commentItems summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+#commentItems .review-actions {
+  margin-top: 6px;
+}
+#commentItems .review-actions button {
+  color: var(--accent);
+  background: var(--panel);
+}
+#commentItems .more-comments {
+  width: 100%;
+  color: var(--accent);
+}
+@media (max-width: 840px) {
+  #commentsToggle span,
+  #addComment span {
+    display: none;
+  }
+}
+@media (max-width: 520px) {
+  dialog.review-dialog {
+    padding: 16px;
+  }
+  .review-filters {
+    flex-wrap: wrap;
+  }
+  .review-filters button {
+    padding: 5px;
+  }
+  #composer .review-hint {
+    font-size: 11px;
+  }
+  .tools .actions #refs,
+  .tools .actions #definition,
+  .tools .actions #calls {
+    font-size: 0;
+    gap: 0;
+  }
+}
+
+#copyNotice:not(:empty) {
+  color: var(--accent);
+  margin: 8px 0;
+  font-size: 12px;
+}

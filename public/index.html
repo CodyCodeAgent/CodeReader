@@ -48,6 +48,9 @@
             ><button id="next" title="前进"><i data-icon="next"></i></button>
           </div>
           <div id="tabs"></div>
+          <button id="commentsToggle" title="查看当前需求或分支的评论">
+            <i data-icon="comments"></i><span>评论列表</span>
+          </button>
           <button id="outlineToggle" title="切换文件大纲"><i data-icon="right"></i></button>
         </div>
         <div class="tools">
@@ -70,6 +73,9 @@
               <i data-icon="file"></i>打开源码
             </button>
             <button id="refs" title="查找同名引用 (Shift F12)"><i data-icon="refs"></i>引用</button>
+            <button id="addComment" title="评论当前行或选中的多行代码" disabled>
+              <i data-icon="comment"></i><span>评论</span>
+            </button>
             <button id="copy" title="复制文件定位链接"><i data-icon="link"></i></button>
           </div>
         </div>
@@ -139,6 +145,50 @@
           <button type="submit" id="saveSpace">创建并打开</button>
         </div>
       </form>
+    </dialog>
+    <button id="quickComment" hidden><i data-icon="comment"></i>评论选区</button>
+    <dialog id="composer" class="review-dialog" aria-labelledby="commentTitle">
+      <form>
+        <div class="review-head">
+          <h2 id="commentTitle">添加评论</h2>
+          <button type="button" class="cancel" title="关闭评论框"><i data-icon="x"></i></button>
+        </div>
+        <div id="commentLocation"></div>
+        <pre id="commentCode"></pre>
+        <textarea
+          id="commentText"
+          aria-label="评论内容"
+          required
+          maxlength="4000"
+          rows="4"
+          placeholder="写下需要调整的地方，或说明希望 AI 如何修改…"
+          autofocus
+        ></textarea>
+        <div class="review-error" role="alert"></div>
+        <div class="review-actions">
+          <span class="review-hint">保存在开发机，供 AI 查询</span>
+          <button type="button" class="cancel">取消</button>
+          <button class="review-primary" id="sendComment">发布评论</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="commentList" class="review-dialog" aria-labelledby="listTitle">
+      <div class="review-head">
+        <h2 id="listTitle">代码评论</h2>
+        <button id="copyQuery" class="review-primary"><i data-icon="copy"></i>复制 AI 指令</button>
+        <button class="cancel" title="关闭评论列表"><i data-icon="x"></i></button>
+      </div>
+      <div id="commentScope"></div>
+      <div class="review-filters">
+        <button data-status="open">待处理</button>
+        <button data-status="resolved">已解决</button>
+        <button data-status="all">全部</button>
+        <label><input id="fileOnly" type="checkbox" />仅当前文件</label>
+      </div>
+      <div id="copyNotice" role="status"></div>
+      <textarea id="queryText" readonly aria-label="AI 查询指令" hidden></textarea>
+      <div class="review-error" role="alert"></div>
+      <div id="commentItems"></div>
     </dialog>
     <div id="signIn" aria-labelledby="signInTitle">
       <img src="./mark.svg" alt="" width="42" height="42" />

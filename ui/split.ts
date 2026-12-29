@@ -91,6 +91,10 @@ export class SplitDiff {
     return this.side
   }
 
+  pane(side: Side) {
+    return this.merge[side]
+  }
+
   get view() {
     return this.merge[this.side]
   }

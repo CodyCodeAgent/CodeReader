@@ -1,3 +1,4 @@
+import { commentMarks } from './commentMarks'
 import {
   EditorView,
   lineNumbers,
@@ -82,6 +83,7 @@ export function readOnlyCode(ext: string, jump: () => void): Extension {
     EditorView.editable.of(false),
     EditorView.contentAttributes.of({ tabindex: '0' }),
     lineNumbers(),
+    commentMarks,
     highlightActiveLineGutter(),
     highlightActiveLine(),
     bracketMatching(),

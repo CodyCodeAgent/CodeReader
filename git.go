@@ -95,8 +95,8 @@ type versions struct {
 }
 
 type diffDocument struct {
-	Source string
-	Pair   *versions `json:",omitempty"`
+	Source, Branch, Base string
+	Pair                 *versions `json:",omitempty"`
 }
 
 func (r repo) diffVersions(ctx context.Context, path, patch string, rev review) diffDocument {

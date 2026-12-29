@@ -105,6 +105,27 @@ export function patchIndex(patch: string) {
       const side = target.kind === '-' ? 'a' : 'b'
       return [side, target[side] + Math.min(target.count - 1, Math.max(0, line - target.line))]
     },
+    // Unified line numbers include metadata and both versions. Accept only
+    // a continuous range that exists on a single side of one hunk.
+    selection(first: number, last: number) {
+      const start = rows.findIndex((r) => r.line <= first && first < r.line + r.count)
+      if (start < 0) return
+      let side: Side | undefined
+      let next = first
+      for (let i = start; next <= last; i++) {
+        const row = rows[i]
+        if (!row || row.line > next) return
+        if (row.kind !== ' ') {
+          const s = row.kind === '-' ? 'a' : 'b'
+          if (side && side !== s) return
+          side = s
+        }
+        next = row.line + row.count
+      }
+      side ??= 'b'
+      const startLine = rows[start][side] + first - rows[start].line
+      return { side, startLine, endLine: startLine + last - first }
+    },
     patchLine(side: Side, n: number) {
       const row = rows.findLast((r) => r[side] <= n && r.kind !== (side === 'a' ? '+' : '-'))
       if (!row) return 1

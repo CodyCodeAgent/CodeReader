@@ -25,9 +25,10 @@ var assets embed.FS
 type app struct {
 	goSources
 	catalog
-	rg      string
-	db      *sql.DB
-	workers chan struct{}
+	rg       string
+	db       *sql.DB
+	comments *sql.DB
+	workers  chan struct{}
 }
 
 func main() {
@@ -58,6 +59,10 @@ func main() {
 		log.Fatal("请先通过 make build 打包前端")
 	}
 	a := &app{catalog: c, goSources: localGoSources(), rg: rg, workers: make(chan struct{}, 4)}
+	a.comments, err = openComments(c.saved.file)
+	if err != nil {
+		log.Print("评论存储不可用，请检查配置目录权限: ", err)
+	}
 	if cache, err := os.UserCacheDir(); err == nil {
 		base := filepath.Join(cache, "code-reader")
 		if os.MkdirAll(base, 0700) == nil {
@@ -89,7 +94,8 @@ func (a *app) readerHandler(rule access) http.Handler {
 			http.Error(w, "当前来源或访问地址未获允许，请使用 SSH 端口转发访问。", http.StatusForbidden)
 			return
 		}
-		create := r.Method == "POST" && r.URL.Path == "/api/workspace"
+		commentWrite := r.URL.Path == "/api/comments" || r.URL.Path == "/api/comments/status"
+		create := r.Method == "POST" && (r.URL.Path == "/api/workspace" || commentWrite)
 		if r.Method != "GET" && !create {
 			http.Error(w, "只读服务", 405)
 			return
@@ -104,10 +110,14 @@ func (a *app) readerHandler(rule access) http.Handler {
 		}
 		if create {
 			if r.Header.Get("Origin") != "http://"+r.Host || r.Header.Get("Content-Type") != "application/json" {
-				http.Error(w, "请在当前阅读器页面创建工作区", 403)
+				http.Error(w, "请在当前阅读器页面提交", 403)
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 8192)
+			limit := int64(8192)
+			if commentWrite {
+				limit = 128 << 10
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 		defer cancel()
@@ -134,7 +144,7 @@ func (a *app) readerHandler(rule access) http.Handler {
 func (a *app) request(ctx context.Context, r *http.Request) (any, error) {
 	q := r.URL.Query()
 	action := strings.TrimPrefix(r.URL.Path, "/api/")
-	if r.Method == "POST" {
+	if r.Method == "POST" && action == "workspace" {
 		var item registration
 		data, err := io.ReadAll(r.Body)
 		if err != nil || json.Unmarshal(data, &item) != nil {
@@ -166,6 +176,9 @@ func (a *app) request(ctx context.Context, r *http.Request) (any, error) {
 	repos, err := space.repos(wt, only)
 	if err != nil {
 		return nil, err
+	}
+	if action == "comments" || action == "comments/status" {
+		return a.commentsRequest(ctx, r, space, repos)
 	}
 	if action == "workspace" {
 		return map[string]any{"Name": space.Name, "Worktree": wt, "Worktrees": space.worktrees(), "Repos": repos}, nil
@@ -201,7 +214,7 @@ func (a *app) request(ctx context.Context, r *http.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"Source": string(b), "Outline": a.outline(path, b), "Origin": origin}, nil
+		return map[string]any{"Source": string(b), "Outline": a.outline(path, b), "Origin": origin, "Branch": current.commentBranch(ctx)}, nil
 	case "search":
 		line, _ := strconv.Atoi(q.Get("line"))
 		col, _ := strconv.Atoi(q.Get("col"))
@@ -229,10 +242,15 @@ func (a *app) request(ctx context.Context, r *http.Request) (any, error) {
 		default:
 			return nil, errors.New("未知的比较范围")
 		}
-		if err != nil || q.Get("split") != "1" {
+		if err != nil || (q.Get("split") != "1" && q.Get("format") != "document") {
 			return patch, err
 		}
-		return current.diffVersions(ctx, path, patch, rev), nil
+		doc := diffDocument{Source: patch}
+		if q.Get("split") == "1" {
+			doc = current.diffVersions(ctx, path, patch, rev)
+		}
+		doc.Branch, doc.Base = current.commentBranch(ctx), rev.Base
+		return doc, nil
 	}
 	return nil, errors.New("未知操作")
 }

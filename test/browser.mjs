@@ -165,6 +165,9 @@ try {
   const { checkHistory } = await import('./history.mjs')
   await checkHistory(page, url)
   console.log('OK Mac shortcuts and navigation history')
+  const { checkComments } = await import('./comments.mjs')
+  await checkComments(page, url)
+  console.log('OK comments and AI query')
   assert.deepEqual(errors, [])
 } finally {
   server.kill()

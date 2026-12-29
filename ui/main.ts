@@ -1,8 +1,12 @@
 import { readerRequest } from './request'
+import { setupComments } from './comments'
 import { gotoLine, openSearchPanel } from '@codemirror/search'
 import {
   createElement,
   Layers,
+  Copy,
+  MessagesSquare,
+  MessageSquarePlus,
   Workflow,
   History,
   ChevronDown,
@@ -48,6 +52,9 @@ import './style.css'
 
 const icons = {
   layers: Layers,
+  copy: Copy,
+  comments: MessagesSquare,
+  comment: MessageSquarePlus,
   recent: History,
   calls: Workflow,
   down: ChevronDown,
@@ -183,7 +190,8 @@ try {
 } catch {}
 const status = $('#position')
 let split: SplitDiff | undefined
-type DiffDocument = { Source: string; Pair?: Pair }
+type DiffDocument = { Source: string; Pair?: Pair; Base: string; Branch: string }
+let fileBranch = ''
 let diffDoc: DiffDocument | undefined
 const layoutKey = 'code-reader.diffLayout'
 const wantsSplit = () =>
@@ -619,6 +627,29 @@ function renderDiff(doc: DiffDocument) {
   }
 }
 
+const refreshComments = setupComments(
+  () => ({
+    ws,
+    worktree,
+    repo: current.repo,
+    path: current.path,
+    branch: diffDoc?.Branch ?? fileBranch,
+    singleRepo: repos.length === 1,
+    view: current.diff ? (current.base !== undefined ? 'branch' : 'local') : 'source',
+    base: diffDoc?.Base || '',
+    split,
+    patch: diffDoc?.Source,
+    editor: reader.view,
+    ready: current === loaded && !current.dep && !!current.path,
+  }),
+  (c) =>
+    load({
+      ...selection(c.path, c.view !== 'source', c.view === 'source' ? c.startLine : 1, c.repo),
+      base: c.base,
+      at: c.side ? c.side + c.startLine : undefined,
+    }),
+  toast,
+)
 function setLayout(layout: 'split' | 'unified') {
   if (!diffDoc || current !== loaded) return
   localStorage.setItem(layoutKey, layout)
@@ -626,6 +657,7 @@ function setLayout(layout: 'split' | 'unified') {
     void load(current, 'restore')
   } else if ((layout === 'split') !== !!split) {
     renderDiff(diffDoc)
+    refreshComments()
     remember()
   }
 }
@@ -664,6 +696,7 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
   if (op === 'push') remember(readingPage())
   saveReading()
   loaded = undefined
+  refreshComments()
   resetDiff()
   const id = ++sequence
   const initial = repos.length === 0
@@ -789,13 +822,15 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
     if (diff) {
       const params: Params = { path }
       if (current.base !== undefined) Object.assign(params, { view: 'branch', base: current.base, revision })
-      const doc = wantsSplit()
-        ? await api<DiffDocument>('diff', { ...params, split: '1' })
-        : { Source: await api<string>('diff', params) }
+      const doc = await api<DiffDocument>('diff', {
+        ...params,
+        format: 'document',
+        split: wantsSplit() ? '1' : '0',
+      })
       if (id !== sequence) return
       renderDiff(doc)
     } else {
-      const doc = await api<{ Source: string; Outline: Sym[]; Origin?: string }>('file', {
+      const doc = await api<{ Source: string; Outline: Sym[]; Origin?: string; Branch: string }>('file', {
         path,
         ...(current.dep ? { dep: current.dep } : {}),
       })
@@ -805,11 +840,13 @@ async function load(page: Page, op: 'push' | 'restore' | 'refresh' = 'push', pic
         crumbs.append(el('span', 'badge', doc.Origin))
         crumbs.scrollLeft = crumbs.scrollWidth
       }
+      fileBranch = doc.Branch
       outline = doc.Outline
       drawOutline()
       reader.show(doc.Source, ext, line)
     }
     loaded = current
+    refreshComments()
     saveReading()
   } catch (e) {
     if (id === sequence) showError(String(e))
@@ -1270,7 +1307,7 @@ document.addEventListener(
     if (
       picking() ||
       document.body.classList.contains('needs-login') ||
-      document.querySelector('#createWorkspace[open]')
+      document.querySelector('#createWorkspace[open], #composer[open], #commentList[open]')
     )
       return
     const mod = e.ctrlKey || e.metaKey,
